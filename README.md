@@ -25,7 +25,7 @@ A lightweight plugin for [Paseo](https://paseo.sh) that gives every agent sessio
 ### From GitHub
 
 ```bash
-paseo plugin add git:<your-github-username>/paseo-session-status
+paseo plugin add git:Azhc/paseo-session-status
 ```
 
 ### From a local directory

@@ -1,6 +1,7 @@
 {
   "id": "session-status",
   "name": "Session Status",
+  "author": "Azhc",
   "description": "Display and one-click copy host, workspace, CWD, Paseo ID, CLI session ID, resume command, and transcript path in a compact status panel.",
   "translations": {
     "zh-CN": {
