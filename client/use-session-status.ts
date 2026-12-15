@@ -1,0 +1,353 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useAgent,
+  usePaseo,
+  useRpc,
+  useWorkspace,
+  type PluginCommandCapabilities,
+  type PluginPaseoApi,
+} from "@getpaseo/plugin/client";
+import {
+  parseAgentSession,
+  resolveSessionStatusRpc,
+  type AgentLike,
+  type ResolvedHostPaths,
+  type SessionStatusData,
+  type WorkspaceLike,
+} from "../shared/status";
+
+function buildSessionStatus(input: {
+  hostId: string;
+  hostLabel: string;
+  hostTarget: string | null;
+  agentId: string;
+  workspaceId: string | null;
+  agent: AgentLike | null;
+  workspace: WorkspaceLike | null;
+  hostPaths: ResolvedHostPaths | null;
+}): SessionStatusData {
+  const effectiveAgent: AgentLike = input.agent ?? { id: input.agentId, provider: "unknown" };
+  const parsed = parseAgentSession(effectiveAgent);
+  const wsDir = input.workspace?.workspaceDirectory ?? input.workspace?.directory ?? null;
+  const cwd = effectiveAgent.cwd ?? wsDir ?? null;
+
+  return {
+    hostId: input.hostId,
+    hostLabel: input.hostLabel,
+    hostTarget: input.hostTarget,
+    hostname: input.hostPaths?.hostname ?? null,
+    platform: input.hostPaths?.platform ?? null,
+    paseoId: parsed.paseoId,
+    cliId: parsed.cliId,
+    rawSessionId: parsed.rawSessionId,
+    resumeCommand: parsed.resumeCommand,
+    provider: parsed.provider,
+    model: effectiveAgent.model ?? effectiveAgent.runtimeInfo?.model ?? null,
+    modeId: effectiveAgent.currentModeId ?? effectiveAgent.runtimeInfo?.modeId ?? null,
+    thinkingOptionId:
+      effectiveAgent.thinkingOptionId ?? effectiveAgent.runtimeInfo?.thinkingOptionId ?? null,
+    title: effectiveAgent.title ?? null,
+    status: effectiveAgent.status ?? null,
+    cwd,
+    workspaceId: effectiveAgent.workspaceId ?? input.workspaceId ?? input.workspace?.id ?? null,
+    workspaceDirectory: wsDir,
+    projectRootPath: input.workspace?.projectRootPath ?? null,
+    branch: input.workspace?.branch ?? null,
+    baseBranch: input.workspace?.baseBranch ?? null,
+    worktreeSlug: input.workspace?.worktreeSlug ?? null,
+    transcriptPath: input.hostPaths?.transcriptPath ?? null,
+    transcriptDir: input.hostPaths?.transcriptDir ?? null,
+    paseoAgentRecordPath: input.hostPaths?.paseoAgentRecordPath ?? null,
+    contextUsedTokens: effectiveAgent.lastUsage?.contextWindowUsedTokens ?? null,
+    contextMaxTokens: effectiveAgent.lastUsage?.contextWindowMaxTokens ?? null,
+    totalCostUsd: effectiveAgent.lastUsage?.totalCostUsd ?? null,
+  };
+}
+
+/**
+ * Imperative loader for slash commands and Command Center actions.
+ */
+export async function loadSessionStatusImperative(params: {
+  paseo: PluginPaseoApi;
+  rpc: PluginCommandCapabilities["rpc"];
+  agentId: string;
+  workspaceId: string | null;
+  fallbackAgent?: AgentLike | null;
+  fallbackWorkspace?: WorkspaceLike | null;
+  hostId?: string;
+  hostLabel?: string;
+}): Promise<SessionStatusData> {
+  const agentHandle = params.paseo.agents.ref(params.agentId);
+  let agent: AgentLike | null = agentHandle.current() ?? params.fallbackAgent ?? null;
+  try {
+    const refetched = await agentHandle.refresh();
+    if (refetched?.agent) {
+      agent = refetched.agent as unknown as AgentLike;
+    }
+  } catch {
+    // Keep cached/fallback snapshot
+  }
+
+  const effectiveWorkspaceId = agent?.workspaceId ?? params.workspaceId ?? null;
+  let workspace: WorkspaceLike | null = params.fallbackWorkspace ?? null;
+  if (effectiveWorkspaceId) {
+    const wsHandle = params.paseo.workspaces.ref(effectiveWorkspaceId);
+    workspace = (wsHandle.current() as unknown as WorkspaceLike | null) ?? workspace;
+    try {
+      const refetchedWs = await wsHandle.refresh();
+      if (refetchedWs) {
+        workspace = refetchedWs as unknown as WorkspaceLike;
+      }
+    } catch {
+      // Keep cached/fallback snapshot
+    }
+  }
+
+  let hostId = params.hostId ?? "";
+  let hostLabel = params.hostLabel ?? "";
+  let hostTarget: string | null = null;
+  try {
+    const dir = await params.paseo.hosts.list();
+    if (!hostId) hostId = dir.self.serverId;
+    if (!hostLabel) hostLabel = dir.self.label;
+    const matched = dir.hosts.find((h) => h.serverId === hostId);
+    if (matched) {
+      if (matched.label) hostLabel = matched.label;
+      hostTarget = matched.targetDescription;
+    }
+  } catch {
+    // Host directory optional
+  }
+
+  const parsed = parseAgentSession(agent ?? { id: params.agentId, provider: "unknown" });
+  const cwd = agent?.cwd ?? workspace?.workspaceDirectory ?? workspace?.directory ?? "";
+
+  let hostPaths: ResolvedHostPaths | null = null;
+  try {
+    hostPaths = await params.rpc(resolveSessionStatusRpc, {
+      agentId: params.agentId,
+      provider: parsed.provider,
+      cwd,
+      cliId: parsed.cliId,
+      rawSessionId: parsed.rawSessionId,
+    });
+  } catch {
+    // Server RPC fallback: still return frontend fields
+  }
+
+  return buildSessionStatus({
+    hostId,
+    hostLabel,
+    hostTarget,
+    agentId: params.agentId,
+    workspaceId: effectiveWorkspaceId,
+    agent,
+    workspace,
+    hostPaths,
+  });
+}
+
+export function useSessionStatus(options: {
+  agentId: string;
+  workspaceId: string | null;
+  host: { id: string; label: string };
+  initialData?: SessionStatusData | null;
+}) {
+  const { agentId, workspaceId, host, initialData } = options;
+  const hostId = host.id;
+  const hostLabel = host.label;
+  const initialDataRef = useRef<SessionStatusData | null>(initialData ?? null);
+
+  const paseo = usePaseo();
+  const resolveHostPaths = useRpc(resolveSessionStatusRpc);
+  const resolveHostPathsRef = useRef(resolveHostPaths);
+  resolveHostPathsRef.current = resolveHostPaths;
+
+  const agentSnap = useAgent(agentId);
+  const effectiveWorkspaceId = agentSnap?.workspaceId ?? workspaceId;
+  const wsSnap = useWorkspace(effectiveWorkspaceId ?? "__none__");
+
+  const [fullAgent, setFullAgent] = useState<AgentLike | null>(null);
+  const [fullWorkspace, setFullWorkspace] = useState<WorkspaceLike | null>(null);
+  const [hostTarget, setHostTarget] = useState<string | null>(
+    initialDataRef.current?.hostTarget ?? null,
+  );
+  const [hostPaths, setHostPaths] = useState<ResolvedHostPaths | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const agentHandle = useMemo(() => (agentId ? paseo.agents.ref(agentId) : null), [paseo, agentId]);
+  const wsHandle = useMemo(
+    () => (effectiveWorkspaceId ? paseo.workspaces.ref(effectiveWorkspaceId) : null),
+    [paseo, effectiveWorkspaceId],
+  );
+
+  // Load & subscribe full protocol agent snapshot
+  useEffect(() => {
+    if (!agentHandle || !agentId) return;
+    let active = true;
+    const cached = agentHandle.current();
+    if (cached) setFullAgent(cached as unknown as AgentLike);
+
+    agentHandle
+      .refresh()
+      .then((res) => {
+        if (active && res?.agent) {
+          setFullAgent(res.agent as unknown as AgentLike);
+        }
+      })
+      .catch(() => {});
+
+    const unsub = agentHandle.subscribe((update) => {
+      if (active && update.kind === "upsert" && update.agent.id === agentId) {
+        setFullAgent(update.agent as unknown as AgentLike);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [agentHandle, agentId, refreshTick]);
+
+  // Load & subscribe full protocol workspace snapshot
+  useEffect(() => {
+    if (!wsHandle || !effectiveWorkspaceId) return;
+    let active = true;
+    const cached = wsHandle.current();
+    if (cached) setFullWorkspace(cached as unknown as WorkspaceLike);
+
+    wsHandle
+      .refresh()
+      .then((ws) => {
+        if (active && ws) setFullWorkspace(ws as unknown as WorkspaceLike);
+      })
+      .catch(() => {});
+
+    const unsub = wsHandle.subscribe((update) => {
+      if (active && update.kind === "upsert" && update.workspace.id === effectiveWorkspaceId) {
+        setFullWorkspace(update.workspace as unknown as WorkspaceLike);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [wsHandle, effectiveWorkspaceId, refreshTick]);
+
+  // Fetch host targetDescription from hosts.list()
+  useEffect(() => {
+    let active = true;
+    paseo.hosts
+      .list()
+      .then((dir) => {
+        if (!active) return;
+        const matched = dir.hosts.find((h) => h.serverId === hostId);
+        setHostTarget(matched?.targetDescription ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [paseo, hostId, refreshTick]);
+
+  const mergedAgent: AgentLike | null = useMemo(() => {
+    if (fullAgent) return fullAgent;
+    if (agentSnap) {
+      return {
+        id: agentSnap.id,
+        provider: agentSnap.provider,
+        cwd: agentSnap.cwd,
+        workspaceId: agentSnap.workspaceId,
+        model: agentSnap.model,
+        title: agentSnap.title,
+        status: agentSnap.status,
+        currentModeId: agentSnap.currentModeId,
+        thinkingOptionId: agentSnap.thinkingOptionId,
+      };
+    }
+    return null;
+  }, [fullAgent, agentSnap]);
+
+  const mergedWorkspace: WorkspaceLike | null = useMemo(() => {
+    if (fullWorkspace) return fullWorkspace;
+    if (wsSnap) {
+      return {
+        id: wsSnap.id,
+        name: wsSnap.name,
+        title: wsSnap.title,
+        branch: wsSnap.branch,
+        directory: wsSnap.directory,
+        workspaceDirectory: wsSnap.directory,
+        projectRootPath: wsSnap.projectRootPath,
+        projectDisplayName: wsSnap.projectDisplayName,
+      };
+    }
+    return null;
+  }, [fullWorkspace, wsSnap]);
+
+  const parsedIds = useMemo(
+    () => parseAgentSession(mergedAgent ?? { id: agentId, provider: "unknown" }),
+    [mergedAgent, agentId],
+  );
+  const resolvedCwd = mergedAgent?.cwd ?? mergedWorkspace?.workspaceDirectory ?? "";
+
+  // Resolve real hostname & transcript paths on the target host daemon
+  useEffect(() => {
+    if (!agentId) return;
+    let active = true;
+    resolveHostPathsRef
+      .current({
+        agentId,
+        provider: parsedIds.provider,
+        cwd: resolvedCwd,
+        cliId: parsedIds.cliId,
+        rawSessionId: parsedIds.rawSessionId,
+      })
+      .then((res) => {
+        if (active) setHostPaths(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    agentId,
+    parsedIds.provider,
+    parsedIds.cliId,
+    parsedIds.rawSessionId,
+    resolvedCwd,
+    refreshTick,
+  ]);
+
+  const data: SessionStatusData = useMemo(() => {
+    if (!mergedAgent && initialDataRef.current && initialDataRef.current.paseoId === agentId) {
+      return initialDataRef.current;
+    }
+    return buildSessionStatus({
+      hostId,
+      hostLabel,
+      hostTarget,
+      agentId,
+      workspaceId: effectiveWorkspaceId ?? null,
+      agent: mergedAgent,
+      workspace: mergedWorkspace,
+      hostPaths,
+    });
+  }, [
+    hostId,
+    hostLabel,
+    hostTarget,
+    agentId,
+    effectiveWorkspaceId,
+    mergedAgent,
+    mergedWorkspace,
+    hostPaths,
+  ]);
+
+  const refresh = useCallback(() => {
+    setRefreshTick((n) => n + 1);
+  }, []);
+
+  return { data, refresh };
+}

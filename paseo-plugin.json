@@ -1,0 +1,15 @@
+{
+  "id": "session-status",
+  "name": "Session Status",
+  "description": "Display and one-click copy host, workspace, CWD, Paseo ID, CLI session ID, resume command, and transcript path in a compact status panel.",
+  "translations": {
+    "zh-CN": {
+      "name": "会话状态 (/status)",
+      "description": "简易面板展示并一键复制当前主机、工作目录、分支、Paseo ID、CLI 会话 ID、恢复命令与对话文件路径。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.20.0"
+  }
+}

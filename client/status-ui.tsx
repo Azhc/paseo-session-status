@@ -1,0 +1,791 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
+import {
+  useTranslation,
+  useWorkspaceLayout,
+  type PluginAgentPanelProps,
+  type PluginButtonContentProps,
+  type PluginHostProps,
+} from "@getpaseo/plugin/client";
+import { Icon, ScrollView, copyText, useToast } from "@getpaseo/plugin/client/ui";
+import {
+  formatContextSummary,
+  formatHandoffMarkdown,
+  formatMaskedResume,
+  formatMaskedValue,
+  formatStatusText,
+  type SessionStatusData,
+} from "../shared/status";
+import { messages } from "./i18n";
+import { useSessionStatus } from "./use-session-status";
+
+type PluginTheme = PluginHostProps["theme"];
+
+export const STATUS_PANEL_ID = "status";
+
+const UI_FONT = Platform.select({
+  web: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+  default: undefined,
+});
+
+const MONO_FONT = Platform.select({
+  web: 'ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Monaco, Consolas, monospace',
+  ios: "Menlo",
+  default: "monospace",
+});
+
+function getTypeScale(theme: PluginTheme) {
+  const base = Math.min(14, Math.max(12.5, theme.fontSize?.base ?? 13));
+  return {
+    title: base + 2,
+    section: base,
+    label: base - 0.5,
+    value: base - 1,
+    mono: base - 1,
+    chip: base - 1,
+  };
+}
+
+interface CopyRowProps {
+  label: string;
+  value: string | null;
+  displayValue?: string;
+  placeholder?: string;
+  mono?: boolean;
+  isLast?: boolean;
+  compact?: boolean;
+  theme: PluginTheme;
+  copiedKey: string | null;
+  rowKey: string;
+  onCopy: (rowKey: string, label: string, value: string) => void;
+  multiline?: boolean;
+}
+
+function CopyRow({
+  label,
+  value,
+  displayValue,
+  placeholder = "—",
+  mono = false,
+  isLast = false,
+  compact = false,
+  theme,
+  copiedKey,
+  rowKey,
+  onCopy,
+  multiline = false,
+}: CopyRowProps) {
+  const disabled = !value;
+  const shown = value ? (displayValue ?? value) : placeholder;
+  const isCopied = copiedKey === rowKey;
+  const fs = getTypeScale(theme);
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={() => {
+        if (value) onCopy(rowKey, label, value);
+      }}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: multiline ? "flex-start" : "center",
+        gap: compact ? 10 : 12,
+        paddingVertical: compact ? 8 : 9,
+        paddingHorizontal: compact ? 11 : 12,
+        backgroundColor: pressed && !disabled ? theme.colors.surface2 : "transparent",
+        borderBottomWidth: isLast ? 0 : 1,
+        borderBottomColor: theme.colors.border,
+        opacity: disabled ? 0.55 : 1,
+      })}
+    >
+      <Text
+        style={{
+          width: compact ? 68 : 74,
+          flexShrink: 0,
+          fontFamily: UI_FONT,
+          fontSize: fs.label,
+          fontWeight: "500",
+          lineHeight: fs.label + 5,
+          color: theme.colors.foregroundMuted,
+        }}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
+      <Text
+        selectable
+        style={{
+          flex: 1,
+          minWidth: 0,
+          fontFamily: value && mono ? MONO_FONT : UI_FONT,
+          fontSize: value && mono ? fs.mono : fs.value,
+          lineHeight: (value && mono ? fs.mono : fs.value) + 5,
+          fontVariant: mono ? ["tabular-nums"] : undefined,
+          color: value ? theme.colors.foreground : theme.colors.foregroundMuted,
+        }}
+        numberOfLines={multiline ? 3 : 1}
+        ellipsizeMode="middle"
+      >
+        {shown}
+      </Text>
+      {value ? (
+        <View style={{ flexShrink: 0, paddingTop: multiline ? 2 : 0 }}>
+          <Icon
+            name={isCopied ? "Check" : "Copy"}
+            size={13}
+            color={isCopied ? theme.colors.statusSuccess : theme.colors.foregroundMuted}
+          />
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+interface ActionChipProps {
+  label?: string;
+  accessibilityLabel?: string;
+  icon: string;
+  primary?: boolean;
+  theme: PluginTheme;
+  onPress: () => void;
+}
+
+function ActionChip({
+  label,
+  accessibilityLabel,
+  icon,
+  primary,
+  theme,
+  onPress,
+}: ActionChipProps) {
+  const fs = getTypeScale(theme);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label ?? icon}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: label ? 4 : 0,
+        paddingVertical: 5,
+        paddingHorizontal: label ? 8 : 7,
+        borderRadius: 7,
+        backgroundColor: primary
+          ? theme.colors.accent
+          : pressed
+            ? theme.colors.surface2
+            : theme.colors.surface1,
+        borderWidth: primary ? 0 : 1,
+        borderColor: theme.colors.border,
+        opacity: pressed ? 0.85 : 1,
+      })}
+    >
+      <Icon
+        name={icon}
+        size={13}
+        color={primary ? theme.colors.accentForeground : theme.colors.foregroundMuted}
+      />
+      {label ? (
+        <Text
+          style={{
+            fontFamily: UI_FONT,
+            fontSize: fs.chip,
+            fontWeight: primary ? "600" : "500",
+            color: primary ? theme.colors.accentForeground : theme.colors.foreground,
+          }}
+        >
+          {label}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function SectionCard({
+  title,
+  theme,
+  children,
+}: {
+  title: string;
+  theme: PluginTheme;
+  children: React.ReactNode;
+}) {
+  const fs = getTypeScale(theme);
+  return (
+    <View style={{ gap: 6 }}>
+      <Text
+        style={{
+          fontFamily: UI_FONT,
+          fontSize: fs.section,
+          fontWeight: "600",
+          lineHeight: fs.section + 5,
+          color: theme.colors.foreground,
+          paddingHorizontal: 2,
+        }}
+      >
+        {title}
+      </Text>
+      <View
+        style={{
+          backgroundColor: theme.colors.surface1,
+          borderRadius: 9,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          overflow: "hidden",
+        }}
+      >
+        {children}
+      </View>
+    </View>
+  );
+}
+
+interface RowSpec {
+  key: string;
+  label: string;
+  value: string | null;
+  displayValue?: string;
+  placeholder?: string;
+  mono?: boolean;
+  multiline?: boolean;
+}
+
+function RowGroup({
+  title,
+  rows,
+  compact,
+  theme,
+  copiedKey,
+  onCopy,
+}: {
+  title: string;
+  rows: RowSpec[];
+  compact: boolean;
+  theme: PluginTheme;
+  copiedKey: string | null;
+  onCopy: (rowKey: string, label: string, value: string) => void;
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <SectionCard title={title} theme={theme}>
+      {rows.map((row, idx) => (
+        <CopyRow
+          key={row.key}
+          rowKey={row.key}
+          label={row.label}
+          value={row.value}
+          displayValue={row.displayValue}
+          placeholder={row.placeholder}
+          mono={row.mono}
+          multiline={row.multiline}
+          compact={compact}
+          isLast={idx === rows.length - 1}
+          theme={theme}
+          copiedKey={copiedKey}
+          onCopy={onCopy}
+        />
+      ))}
+    </SectionCard>
+  );
+}
+
+/**
+ * Shared status card content used by both the quick Popover and the persistent Agent Panel.
+ */
+function StatusBody({
+  data,
+  theme,
+  compact,
+  masked,
+  onToggleMask,
+  onRefresh,
+  onOpenPanel,
+}: {
+  data: SessionStatusData;
+  theme: PluginTheme;
+  compact: boolean;
+  masked: boolean;
+  onToggleMask: () => void;
+  onRefresh: () => void;
+  onOpenPanel?: () => void;
+}) {
+  const { t } = useTranslation(messages);
+  const toast = useToast();
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopyItem = useCallback(
+    async (rowKey: string, label: string, value: string) => {
+      try {
+        await copyText(value);
+        setCopiedKey(rowKey);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500);
+        toast.show(t("copiedItem", { label }), { variant: "success" });
+      } catch {
+        toast.error(t("copyFailed"));
+      }
+    },
+    [toast, t],
+  );
+
+  const handleCopyAll = useCallback(async () => {
+    try {
+      await copyText(formatStatusText(data));
+      toast.show(t("copiedAll"), { variant: "success" });
+    } catch {
+      toast.error(t("copyFailed"));
+    }
+  }, [data, toast, t]);
+
+  const handleCopyHandoff = useCallback(async () => {
+    try {
+      await copyText(formatHandoffMarkdown(data));
+      toast.show(t("copiedHandoff"), { variant: "success" });
+    } catch {
+      toast.error(t("copyFailed"));
+    }
+  }, [data, toast, t]);
+
+  const hostSummary = useMemo(() => {
+    const pieces = [
+      data.hostLabel || null,
+      data.hostname && data.hostname !== data.hostLabel ? data.hostname : null,
+      data.hostTarget && data.hostTarget !== data.hostLabel ? data.hostTarget : null,
+    ].filter(Boolean);
+    return pieces.length > 0 ? pieces.join(" · ") : data.hostId || null;
+  }, [data.hostLabel, data.hostname, data.hostTarget, data.hostId]);
+
+  const agentSummary = useMemo(() => {
+    const pieces = [
+      data.provider,
+      data.model,
+      data.modeId ? `mode:${data.modeId}` : null,
+      data.thinkingOptionId ? `think:${data.thinkingOptionId}` : null,
+    ].filter(Boolean);
+    return pieces.join(" · ");
+  }, [data.provider, data.model, data.modeId, data.thinkingOptionId]);
+
+  const contextSummary = useMemo(() => formatContextSummary(data), [data]);
+  const multiline = !compact;
+
+  const hostRows: RowSpec[] = useMemo(() => {
+    const list: RowSpec[] = [
+      { key: "host", label: t("lblHost"), value: hostSummary, mono: false },
+    ];
+    if (!compact && data.hostname) {
+      list.push({ key: "hostname", label: t("lblHostname"), value: data.hostname, mono: true });
+    }
+    if (!compact && data.hostId) {
+      list.push({
+        key: "serverId",
+        label: t("lblServerId"),
+        value: data.hostId,
+        displayValue: masked ? formatMaskedValue(data.hostId) : data.hostId,
+        mono: true,
+      });
+    }
+    list.push({
+      key: "cwd",
+      label: t("lblCwd"),
+      value: data.cwd,
+      mono: true,
+      multiline,
+    });
+    if (data.workspaceDirectory && data.workspaceDirectory !== data.cwd) {
+      list.push({
+        key: "wsDir",
+        label: t("lblWorkspaceDir"),
+        value: data.workspaceDirectory,
+        mono: true,
+        multiline,
+      });
+    }
+    if (
+      !compact &&
+      data.projectRootPath &&
+      data.projectRootPath !== data.cwd &&
+      data.projectRootPath !== data.workspaceDirectory
+    ) {
+      list.push({
+        key: "projectRoot",
+        label: t("lblProjectRoot"),
+        value: data.projectRootPath,
+        mono: true,
+        multiline,
+      });
+    }
+    if (data.branch) {
+      list.push({
+        key: "branch",
+        label: t("lblBranch"),
+        value: data.branch,
+        displayValue: data.baseBranch ? `${data.branch} → ${data.baseBranch}` : data.branch,
+        mono: true,
+      });
+    }
+    return list;
+  }, [compact, data, hostSummary, masked, multiline, t]);
+
+  const idRows: RowSpec[] = useMemo(() => {
+    const list: RowSpec[] = [
+      {
+        key: "paseoId",
+        label: t("lblPaseoId"),
+        value: data.paseoId,
+        displayValue: masked ? formatMaskedValue(data.paseoId) : data.paseoId,
+        mono: true,
+      },
+    ];
+    if (!compact && data.workspaceId) {
+      list.push({
+        key: "workspaceId",
+        label: t("lblWorkspaceId"),
+        value: data.workspaceId,
+        displayValue: masked ? formatMaskedValue(data.workspaceId) : data.workspaceId,
+        mono: true,
+      });
+    }
+    list.push({
+      key: "cliId",
+      label: t("lblCliId"),
+      value: data.cliId,
+      displayValue: masked ? formatMaskedValue(data.cliId) : (data.cliId ?? undefined),
+      placeholder: t("pending"),
+      mono: true,
+    });
+    list.push({
+      key: "resume",
+      label: t("lblResume"),
+      value: data.resumeCommand,
+      displayValue: masked
+        ? formatMaskedResume(data.resumeCommand)
+        : (data.resumeCommand ?? undefined),
+      placeholder: t("pending"),
+      mono: true,
+      multiline,
+    });
+    return list;
+  }, [compact, data, masked, multiline, t]);
+
+  const pathRows: RowSpec[] = useMemo(() => {
+    const list: RowSpec[] = [
+      {
+        key: "transcript",
+        label: t("lblTranscript"),
+        value: data.transcriptPath,
+        placeholder: t("notFound"),
+        mono: true,
+        multiline,
+      },
+    ];
+    if (data.transcriptDir && data.transcriptDir !== data.transcriptPath) {
+      list.push({
+        key: "sessionDir",
+        label: t("lblSessionDir"),
+        value: data.transcriptDir,
+        mono: true,
+        multiline,
+      });
+    }
+    if (data.paseoAgentRecordPath) {
+      list.push({
+        key: "paseoRecord",
+        label: t("lblPaseoRecord"),
+        value: data.paseoAgentRecordPath,
+        mono: true,
+        multiline,
+      });
+    }
+    return list;
+  }, [data, multiline, t]);
+
+  const runtimeRows: RowSpec[] = useMemo(() => {
+    const list: RowSpec[] = [
+      { key: "agent", label: t("lblAgent"), value: agentSummary, mono: false },
+    ];
+    if (contextSummary) {
+      list.push({ key: "context", label: t("lblContext"), value: contextSummary, mono: true });
+    }
+    return list;
+  }, [agentSummary, contextSummary, t]);
+
+  const groupsContent = (
+    <View style={{ gap: compact ? 14 : 16 }}>
+      <RowGroup
+        title={t("secHost")}
+        rows={hostRows}
+        compact={compact}
+        theme={theme}
+        copiedKey={copiedKey}
+        onCopy={handleCopyItem}
+      />
+      <RowGroup
+        title={t("secIds")}
+        rows={idRows}
+        compact={compact}
+        theme={theme}
+        copiedKey={copiedKey}
+        onCopy={handleCopyItem}
+      />
+      <RowGroup
+        title={t("secPaths")}
+        rows={pathRows}
+        compact={compact}
+        theme={theme}
+        copiedKey={copiedKey}
+        onCopy={handleCopyItem}
+      />
+      <RowGroup
+        title={t("secRuntime")}
+        rows={runtimeRows}
+        compact={compact}
+        theme={theme}
+        copiedKey={copiedKey}
+        onCopy={handleCopyItem}
+      />
+    </View>
+  );
+
+  return (
+    <View style={{ gap: compact ? 12 : 14, width: "100%" }}>
+      {/* Action Bar (pinned above scroll area in Popover) */}
+      <View
+        style={{
+          flexDirection: "row",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 8,
+          paddingBottom: compact ? 10 : 4,
+          borderBottomWidth: compact ? 1 : 0,
+          borderBottomColor: theme.colors.border,
+        }}
+      >
+        <ActionChip
+          label={t("copyAll")}
+          icon="Copy"
+          primary
+          theme={theme}
+          onPress={handleCopyAll}
+        />
+        <ActionChip
+          label={t("copyHandoff")}
+          icon="Share2"
+          theme={theme}
+          onPress={handleCopyHandoff}
+        />
+        {onOpenPanel ? (
+          <ActionChip
+            label={t("openPanel")}
+            icon="PanelRightOpen"
+            theme={theme}
+            onPress={onOpenPanel}
+          />
+        ) : null}
+        <ActionChip
+          label={compact ? undefined : masked ? t("showFull") : t("showMasked")}
+          accessibilityLabel={masked ? t("showFull") : t("showMasked")}
+          icon={masked ? "Eye" : "EyeOff"}
+          theme={theme}
+          onPress={onToggleMask}
+        />
+        <ActionChip
+          label={compact ? undefined : t("refresh")}
+          accessibilityLabel={t("refresh")}
+          icon="RefreshCw"
+          theme={theme}
+          onPress={onRefresh}
+        />
+      </View>
+
+      {compact ? (
+        <ScrollView
+          style={{ maxHeight: 380, width: "100%" }}
+          contentContainerStyle={{ paddingRight: 8, paddingBottom: 6 }}
+          showsVerticalScrollIndicator
+          nestedScrollEnabled
+        >
+          {groupsContent}
+        </ScrollView>
+      ) : (
+        groupsContent
+      )}
+    </View>
+  );
+}
+
+/**
+ * Quick Popover opened from the imperative Composer Pill button.
+ */
+export function SessionStatusPopover(props: PluginButtonContentProps) {
+  const agentId = props.context === "agent" ? props.agentId : "";
+  const { workspaceId, host, theme, layout, close } = props;
+  const workspaceLayout = useWorkspaceLayout(workspaceId);
+  const [masked, setMasked] = useState(true);
+  const { data, refresh } = useSessionStatus({
+    agentId,
+    workspaceId,
+    host,
+  });
+
+  const handleOpenPanel = useCallback(() => {
+    if (!agentId) return;
+    try {
+      workspaceLayout.open(
+        { panelId: STATUS_PANEL_ID, params: { agentId } },
+        { placement: { type: "explorer" } },
+      );
+      close();
+    } catch {
+      try {
+        workspaceLayout.open(
+          { panelId: STATUS_PANEL_ID, params: { agentId } },
+          { placement: { type: "focused" } },
+        );
+        close();
+      } catch {
+        // Ignore if layout unavailable
+      }
+    }
+  }, [workspaceLayout, agentId, close]);
+
+  return (
+    <View
+      style={{
+        width: layout.compact ? "100%" : 460,
+        maxWidth: "100%",
+        padding: layout.compact ? 14 : 14,
+      }}
+    >
+      <StatusBody
+        data={data}
+        theme={theme}
+        compact
+        masked={masked}
+        onToggleMask={() => setMasked((v) => !v)}
+        onRefresh={refresh}
+        onOpenPanel={handleOpenPanel}
+      />
+    </View>
+  );
+}
+
+/**
+ * Persistent Agent Panel that retains the latest status snapshot in tab.state.
+ */
+export function SessionStatusPanel(props: PluginAgentPanelProps) {
+  const { params, workspaceId, host, theme, layout, tab } = props;
+  const agentId = params.agentId;
+  const { t } = useTranslation(messages);
+  const [masked, setMasked] = useState(false);
+  const fs = getTypeScale(theme);
+
+  // Read cached snapshot once on initial render so tab.state writes never trigger a loop
+  const initialSnapshot = useMemo(() => {
+    const raw = tab.state as { snapshot?: SessionStatusData } | undefined;
+    return raw?.snapshot && raw.snapshot.paseoId === agentId ? raw.snapshot : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId]);
+
+  const { data, refresh } = useSessionStatus({
+    agentId,
+    workspaceId,
+    host,
+    initialData: initialSnapshot,
+  });
+
+  const { setState, setTitle } = tab;
+  const lastSavedJsonRef = useRef<string>(
+    initialSnapshot ? JSON.stringify(initialSnapshot) : "",
+  );
+  const lastTitleRef = useRef<string>("");
+
+  // Persist snapshot only when serialized content actually changes
+  useEffect(() => {
+    if (!data.paseoId) return;
+    const serialized = JSON.stringify(data);
+    if (serialized === lastSavedJsonRef.current) return;
+    lastSavedJsonRef.current = serialized;
+    setState({ snapshot: data } as unknown as Parameters<typeof setState>[0]);
+  }, [data, setState]);
+
+  useEffect(() => {
+    const suffix = data.hostLabel ? ` · ${data.hostLabel}` : "";
+    const nextTitle = `${t("panelTitle")}${suffix}`;
+    if (nextTitle === lastTitleRef.current) return;
+    lastTitleRef.current = nextTitle;
+    setTitle(nextTitle);
+  }, [data.hostLabel, setTitle, t]);
+
+  return (
+    <View
+      style={{
+        flex: 1,
+        backgroundColor: theme.colors.surface0,
+      }}
+    >
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={{
+          padding: layout.compact ? 14 : 16,
+          gap: 12,
+        }}
+        showsVerticalScrollIndicator
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingBottom: 10,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.colors.border,
+          }}
+        >
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text
+              style={{
+                fontFamily: UI_FONT,
+                fontSize: fs.title,
+                fontWeight: "600",
+                color: theme.colors.foreground,
+              }}
+              numberOfLines={1}
+            >
+              {data.title || t("panelTitle")}
+            </Text>
+            <Text
+              style={{
+                fontFamily: UI_FONT,
+                fontSize: fs.label,
+                color: theme.colors.foregroundMuted,
+              }}
+              numberOfLines={1}
+            >
+              {data.hostLabel || data.hostname || data.hostId} · {data.provider}
+              {data.status ? ` · ${data.status}` : ""}
+            </Text>
+          </View>
+        </View>
+
+        <StatusBody
+          data={data}
+          theme={theme}
+          compact={false}
+          masked={masked}
+          onToggleMask={() => setMasked((v) => !v)}
+          onRefresh={refresh}
+        />
+      </ScrollView>
+    </View>
+  );
+}
