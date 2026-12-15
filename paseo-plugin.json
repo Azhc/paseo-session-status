@@ -13,7 +13,7 @@
     }
   },
   "media": [
-    "assets/screenshot-zh-CN.png"
+    "assets/screenshot-en.png"
   ],
   "requirements": {
     "paseo": ">=0.20.0"

@@ -2,7 +2,7 @@
 
 A lightweight plugin for [Paseo](https://paseo.sh) that gives every agent session a `/status`-style popover, a persistent status panel, and one-click copying for cross-host and new-session workflows.
 
-![Session Status Popover](assets/screenshot-zh-CN.png)
+![Session Status Popover](assets/screenshot-en.png)
 
 ## Features
 
