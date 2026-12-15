@@ -6,10 +6,15 @@
   "translations": {
     "zh-CN": {
       "name": "会话状态 (/status)",
-      "description": "简易面板展示并一键复制当前主机、工作目录、分支、Paseo ID、CLI 会话 ID、恢复命令与对话文件路径。"
+      "description": "简易面板展示并一键复制当前主机、工作目录、分支、Paseo ID、CLI 会话 ID、恢复命令与对话文件路径。",
+      "media": [
+        "assets/screenshot-zh-CN.png"
+      ]
     }
   },
-  "media": [],
+  "media": [
+    "assets/screenshot-zh-CN.png"
+  ],
   "requirements": {
     "paseo": ">=0.20.0"
   }

@@ -2,6 +2,8 @@
 
 A lightweight plugin for [Paseo](https://paseo.sh) that gives every agent session a `/status`-style popover, a persistent status panel, and one-click copying for cross-host and new-session workflows.
 
+![Session Status Popover](assets/screenshot-zh-CN.png)
+
 ## Features
 
 - **Composer Pill (`Status`)**: Click the `Status` pill above the chat composer to open a scrollable popover with one-click copy on every row.
