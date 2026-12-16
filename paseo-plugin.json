@@ -2,18 +2,20 @@
   "id": "session-status",
   "name": "Session Status",
   "author": "Azhc",
-  "description": "Display and one-click copy host, workspace, CWD, Paseo ID, CLI session ID, resume command, and transcript path in a compact status panel.",
+  "description": "Live context breakdown, token totals, speed, and response latency (TTFT / turn time) fused with one-click copy for host, CWD, IDs, resume command, and transcript paths.",
   "translations": {
     "zh-CN": {
-      "name": "会话状态 (/status)",
-      "description": "简易面板展示并一键复制当前主机、工作目录、分支、Paseo ID、CLI 会话 ID、恢复命令与对话文件路径。",
+      "name": "会话状态与遥测 (/status)",
+      "description": "融合实时上下文分类占用、累计 Token、生成速率与首字/单步响应时间，以及主机、目录、双 ID、恢复命令与对话路径一键复制。",
       "media": [
-        "assets/screenshot-zh-CN.png"
+        "assets/screenshot-zh-CN.png",
+        "assets/screenshot-status-zh-CN.png"
       ]
     }
   },
   "media": [
-    "assets/screenshot-en.png"
+    "assets/screenshot-en.png",
+    "assets/screenshot-status-en.png"
   ],
   "requirements": {
     "paseo": ">=0.20.0"

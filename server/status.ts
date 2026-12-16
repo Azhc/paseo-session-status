@@ -9,7 +9,7 @@ import { resolveSessionStatusRpc } from "../shared/status";
  * Accepts only plain single-segment session/agent identifiers (no path separators,
  * NUL bytes, or parent-directory traversal segments).
  */
-function isSafeSingleSegmentId(value: string | null | undefined): value is string {
+export function isSafeSingleSegmentId(value: string | null | undefined): value is string {
   if (!value || value.length === 0 || value.length > 200) return false;
   if (value === "." || value === "..") return false;
   if (value.includes("/") || value.includes("\\") || value.includes("\0")) return false;
@@ -20,7 +20,7 @@ function isSafeSingleSegmentId(value: string | null | undefined): value is strin
 /**
  * Checks whether a resolved path lies strictly inside one of the allowed base directories.
  */
-function isInsideBase(targetPath: string, baseDir: string): boolean {
+export function isInsideBase(targetPath: string, baseDir: string): boolean {
   const resolvedTarget = path.resolve(targetPath);
   const resolvedBase = path.resolve(baseDir);
   const rel = path.relative(resolvedBase, resolvedTarget);
@@ -144,7 +144,7 @@ async function resolvePaseoAgentRecord(
   return null;
 }
 
-async function resolveProviderTranscript(
+export async function resolveProviderTranscript(
   provider: string,
   cwd: string,
   cliId: string | null,

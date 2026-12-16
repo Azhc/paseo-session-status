@@ -1,28 +1,36 @@
 # Session Status (`/status`) for Paseo
 
-A lightweight plugin for [Paseo](https://paseo.sh) that gives every agent session a `/status`-style popover, a persistent status panel, and one-click copying for cross-host and new-session workflows.
+A lightweight, read-only plugin for [Paseo](https://paseo.sh) that fuses **live session telemetry** (context window breakdown, cumulative tokens, output speed, cache hit rate, and TTFT / step response latency) with **`/status`-style one-click copy** for cross-host and new-session workflows.
 
-![Session Status Popover](assets/screenshot-en.png)
+![Session Status Telemetry Overview](assets/screenshot-en.png)
+
+![Session Status & Paths](assets/screenshot-status-en.png)
 
 ## Features
 
-- **Composer Pill (`Status`)**: Click the `Status` pill above the chat composer to open a scrollable popover with one-click copy on every row.
-- **Persistent Agent Panel**: Pin the full status view to the Explorer sidebar or a workspace tab; keeps the latest snapshot preserved in tab state.
-- **One-Click Copy & Handoff**:
-  - Copy individual rows (Host, Hostname, Server ID, CWD, Workspace Dir, Project Root, Git Branch, Paseo ID, Workspace ID, CLI ID, Resume command, Transcript path, Session dir, Paseo record, Model / Context).
-  - **Copy `/status`**: Plain-text summary block.
-  - **Copy Handoff**: Ready-to-paste Markdown block for starting a new conversation on the same or another host.
-  - **Privacy Mask Toggle**: Mask/unmask sensitive IDs before taking screenshots.
-- **Multi-Provider CLI ID & Path Resolution**:
-  - Automatically parses underlying CLI session IDs and resume commands for **Antigravity (`agy`)**, **Claude Code**, **Codex**, **Pi**, **Hermes**, **OMP**, and **OpenCode**.
-  - Resolves real hostname, Paseo agent record path, and provider transcript file paths directly on the target daemon host.
-- **Slash Commands & Command Center**:
-  - `/status` — copy plain-text status block
-  - `/status md` or `/status handoff` — copy Markdown handoff snippet
-  - `/status panel` — open the persistent status panel
+- **Customizable Composer Pills (Up to 2 Pills × 2 Metrics)**:
+  - Compact live pills above the chat composer with an SVG radial context progress ring, capped at 2 pills (max 2 metrics each, up to 4 selected) so labels never clip under Paseo's 160px pill cap.
+  - Defaults to `[Ring] 67.5k · 6.4%` and `108t/s · 1.4s`, with a master toggle and live preview under **Settings → Session Status**.
+  - Choose from 6 metrics: **Context Usage**, **Context %**, **Output Speed (`t/s`)**, **Response Time (`TTFT` or `Turn`)**, **Cumulative Tokens (`Σ`)**, and **Cache Hit Rate**.
+- **Dual-Tab Popover & Unified Persistent Panel**:
+  - **Overview Tab**: Context window fill bar, multi-color category breakdown (Messages, System Prompt, System Tools, Skills & Subagents, Rules & MCP, Free Space — expandable to all granular categories), cached vs. new input bar, and 4 KPI tiles (Cumulative Tokens, Output Speed, First Token Latency TTFT, and Step/Turn Duration).
+  - **Status & Paths Tab**: One-click copy for Host, CWD, Workspace, Git Branch, Paseo ID, CLI Session ID, Resume Command, Transcript Path, Session Dir, and Paseo Record.
+  - **Persistent Agent Panel**: Pin to Explorer or a workspace tab to show both Telemetry and Status & Paths together with tab-state snapshot caching.
+- **Clean Copy & Handoff**:
+  - **Copy `/status`** or `/status` — concise plain-text status block.
+  - **Copy Handoff** or `/status md` / `/status handoff` — Markdown handoff block for new chats.
+  - **Privacy Mask Toggle** — mask/unmask IDs before sharing screenshots.
+- **Multi-Provider Support**:
+  - Live telemetry for **Antigravity (`agy`)** (exact SQLite `gen_metadata` TTFT, duration, and 9-category breakdown + JSONL fallback), **Claude Code**, **Codex**, plus automatic Paseo protocol `agent.lastUsage` fallback for **Pi**, **Hermes**, **OMP**, and **OpenCode**.
 - **Localized**: Built-in English and Simplified Chinese (`zh-CN`).
 
 ## Installation
+
+### From the Paseo Plugin Registry
+
+```bash
+paseo plugin add azhc/session-status
+```
 
 ### From GitHub
 
@@ -36,18 +44,14 @@ paseo plugin add git:Azhc/paseo-session-status
 paseo plugin add /path/to/paseo-session-status
 ```
 
-### Reload after local edits
-
-```bash
-paseo plugin reload session-status
-```
-
 ## Privacy & Security
 
-- **Zero network requests**: No external HTTP/WebSocket traffic or telemetry.
-- **Metadata & path lookup only**: The host RPC only checks file existence (`fs.stat` / bounded `fs.readdir`) and `os.hostname()`. It never reads conversation contents, credentials, or `.env` files.
-- **No subprocesses or file mutations**: Pure read-only inspection plus local clipboard copy.
-- **Path traversal validation**: Agent and session identifiers are validated before resolving local directories.
+- **Zero network requests, zero subprocesses, zero runtime npm dependencies**.
+- **Strictly read-only local inspection**:
+  - `status.resolve` checks path existence with `fs.stat` / bounded `fs.readdir` and `os.hostname()`.
+  - `status.telemetry` reads only numeric usage, timing, and category byte-weight telemetry for the active session ID using Node's built-in read-only `node:sqlite` (Antigravity `conversations/<id>.db`) and bounded streaming JSONL readers (Antigravity / Claude Code / Codex).
+  - Conversation text and secrets are never returned to the client.
+- **Path traversal & symlink protection**: All session/agent IDs are validated as single segments and confined inside their base directories with `lstat` regular-file checks.
 
 ## Development
 

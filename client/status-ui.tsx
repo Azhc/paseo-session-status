@@ -15,8 +15,10 @@ import {
   formatMaskedValue,
   formatStatusText,
   type SessionStatusData,
+  type SessionTelemetry,
 } from "../shared/status";
 import { messages } from "./i18n";
+import { SessionTelemetryView } from "./telemetry-ui";
 import { useSessionStatus } from "./use-session-status";
 
 type PluginTheme = PluginHostProps["theme"];
@@ -292,22 +294,107 @@ function RowGroup({
   );
 }
 
+function DualTabBar({
+  activeTab,
+  onChange,
+  theme,
+}: {
+  activeTab: "telemetry" | "status";
+  onChange: (tab: "telemetry" | "status") => void;
+  theme: PluginTheme;
+}) {
+  const { t } = useTranslation(messages);
+  const fs = getTypeScale(theme);
+
+  const items: Array<{ id: "telemetry" | "status"; label: string; icon: string }> = [
+    { id: "telemetry", label: t("tabTelemetry"), icon: "Activity" },
+    { id: "status", label: t("tabStatus"), icon: "Terminal" },
+  ];
+
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        padding: 3,
+        borderRadius: 9,
+        backgroundColor: theme.colors.surface1,
+        borderWidth: 1,
+        borderColor: theme.colors.border,
+        gap: 4,
+      }}
+    >
+      {items.map((item) => {
+        const selected = activeTab === item.id;
+        return (
+          <Pressable
+            key={item.id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            onPress={() => onChange(item.id)}
+            style={({ pressed }) => ({
+              flex: 1,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              paddingVertical: 6,
+              paddingHorizontal: 10,
+              borderRadius: 6,
+              backgroundColor: selected
+                ? theme.colors.surface2
+                : pressed
+                  ? `${theme.colors.surface2}80`
+                  : "transparent",
+              borderWidth: selected ? 1 : 0,
+              borderColor: selected ? theme.colors.border : "transparent",
+            })}
+          >
+            <Icon
+              name={item.icon}
+              size={13}
+              color={selected ? theme.colors.foreground : theme.colors.foregroundMuted}
+            />
+            <Text
+              style={{
+                fontFamily: UI_FONT,
+                fontSize: fs.chip,
+                fontWeight: selected ? "600" : "500",
+                color: selected ? theme.colors.foreground : theme.colors.foregroundMuted,
+              }}
+              numberOfLines={1}
+            >
+              {item.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
 /**
- * Shared status card content used by both the quick Popover and the persistent Agent Panel.
+ * Shared status + telemetry content used by both the quick Popover (dual-tab)
+ * and the persistent Agent Panel (stacked telemetry + status).
  */
 function StatusBody({
   data,
+  telemetry,
   theme,
   compact,
   masked,
+  activeTab,
+  onChangeTab,
   onToggleMask,
   onRefresh,
   onOpenPanel,
 }: {
   data: SessionStatusData;
+  telemetry: SessionTelemetry;
   theme: PluginTheme;
   compact: boolean;
   masked: boolean;
+  activeTab?: "telemetry" | "status";
+  onChangeTab?: (tab: "telemetry" | "status") => void;
   onToggleMask: () => void;
   onRefresh: () => void;
   onOpenPanel?: () => void;
@@ -519,8 +606,8 @@ function StatusBody({
     return list;
   }, [agentSummary, contextSummary, t]);
 
-  const groupsContent = (
-    <View style={{ gap: compact ? 14 : 16 }}>
+  const statusGroupsContent = (
+    <View style={{ gap: compact ? 12 : 16 }}>
       <RowGroup
         title={t("secHost")}
         rows={hostRows}
@@ -556,16 +643,27 @@ function StatusBody({
     </View>
   );
 
+  const telemetryContent = (
+    <SessionTelemetryView
+      telemetry={telemetry}
+      modelFallback={data.model}
+      theme={theme}
+      compact={compact}
+    />
+  );
+
+  const effectiveTab = activeTab ?? "telemetry";
+
   return (
-    <View style={{ gap: compact ? 12 : 14, width: "100%" }}>
+    <View style={{ gap: compact ? 10 : 14, width: "100%" }}>
       {/* Action Bar (pinned above scroll area in Popover) */}
       <View
         style={{
           flexDirection: "row",
           flexWrap: "wrap",
           alignItems: "center",
-          gap: 8,
-          paddingBottom: compact ? 10 : 4,
+          gap: 7,
+          paddingBottom: compact ? 8 : 4,
           borderBottomWidth: compact ? 1 : 0,
           borderBottomColor: theme.colors.border,
         }}
@@ -607,35 +705,50 @@ function StatusBody({
         />
       </View>
 
+      {/* Dual Tab Switcher in Popover mode */}
+      {compact && onChangeTab ? (
+        <DualTabBar activeTab={effectiveTab} onChange={onChangeTab} theme={theme} />
+      ) : null}
+
       {compact ? (
         <ScrollView
-          style={{ maxHeight: 380, width: "100%" }}
+          style={{ maxHeight: 420, width: "100%" }}
           contentContainerStyle={{ paddingRight: 8, paddingBottom: 6 }}
           showsVerticalScrollIndicator
           nestedScrollEnabled
         >
-          {groupsContent}
+          {effectiveTab === "telemetry" ? telemetryContent : statusGroupsContent}
         </ScrollView>
       ) : (
-        groupsContent
+        <View style={{ gap: 16 }}>
+          {telemetryContent}
+          {statusGroupsContent}
+        </View>
       )}
     </View>
   );
 }
 
 /**
- * Quick Popover opened from the imperative Composer Pill button.
+ * Quick Popover opened from any of the companion Composer Pill buttons.
  */
 export function SessionStatusPopover(props: PluginButtonContentProps) {
   const agentId = props.context === "agent" ? props.agentId : "";
   const { workspaceId, host, theme, layout, close } = props;
   const workspaceLayout = useWorkspaceLayout(workspaceId);
+
   const [masked, setMasked] = useState(true);
-  const { data, refresh } = useSessionStatus({
+  const [activeTab, setActiveTab] = useState<"telemetry" | "status">("telemetry");
+
+  const { data, telemetry, refresh } = useSessionStatus({
     agentId,
     workspaceId,
     host,
   });
+
+  const handleChangeTab = useCallback((tab: "telemetry" | "status") => {
+    setActiveTab(tab);
+  }, []);
 
   const handleOpenPanel = useCallback(() => {
     if (!agentId) return;
@@ -663,14 +776,17 @@ export function SessionStatusPopover(props: PluginButtonContentProps) {
       style={{
         width: layout.compact ? "100%" : 460,
         maxWidth: "100%",
-        padding: layout.compact ? 14 : 14,
+        padding: 14,
       }}
     >
       <StatusBody
         data={data}
+        telemetry={telemetry}
         theme={theme}
         compact
         masked={masked}
+        activeTab={activeTab}
+        onChangeTab={handleChangeTab}
         onToggleMask={() => setMasked((v) => !v)}
         onRefresh={refresh}
         onOpenPanel={handleOpenPanel}
@@ -680,7 +796,8 @@ export function SessionStatusPopover(props: PluginButtonContentProps) {
 }
 
 /**
- * Persistent Agent Panel that retains the latest status snapshot in tab.state.
+ * Persistent Agent Panel showing both Telemetry and Status & Paths,
+ * retaining the latest snapshot in tab.state safely.
  */
 export function SessionStatusPanel(props: PluginAgentPanelProps) {
   const { params, workspaceId, host, theme, layout, tab } = props;
@@ -689,34 +806,50 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
   const [masked, setMasked] = useState(false);
   const fs = getTypeScale(theme);
 
-  // Read cached snapshot once on initial render so tab.state writes never trigger a loop
-  const initialSnapshot = useMemo(() => {
-    const raw = tab.state as { snapshot?: SessionStatusData } | undefined;
-    return raw?.snapshot && raw.snapshot.paseoId === agentId ? raw.snapshot : null;
+  const initialCache = useMemo(() => {
+    const raw = tab.state as
+      | { snapshot?: SessionStatusData; telemetry?: SessionTelemetry }
+      | undefined;
+    const snapshot =
+      raw?.snapshot && raw.snapshot.paseoId === agentId ? raw.snapshot : null;
+    const telemetry = snapshot && raw?.telemetry ? raw.telemetry : null;
+    return { snapshot, telemetry };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId]);
 
-  const { data, refresh } = useSessionStatus({
+  const { data, telemetry, refresh } = useSessionStatus({
     agentId,
     workspaceId,
     host,
-    initialData: initialSnapshot,
+    initialData: initialCache.snapshot,
+    initialTelemetry: initialCache.telemetry,
   });
 
   const { setState, setTitle } = tab;
   const lastSavedJsonRef = useRef<string>(
-    initialSnapshot ? JSON.stringify(initialSnapshot) : "",
+    initialCache.snapshot
+      ? JSON.stringify({
+          snapshot: initialCache.snapshot,
+          telemetry: initialCache.telemetry
+            ? { ...initialCache.telemetry, updatedAtMs: 0 }
+            : null,
+        })
+      : "",
   );
   const lastTitleRef = useRef<string>("");
 
-  // Persist snapshot only when serialized content actually changes
+  // Persist snapshot + telemetry only when meaningful fields actually change
   useEffect(() => {
     if (!data.paseoId) return;
-    const serialized = JSON.stringify(data);
+    const normalized = {
+      snapshot: data,
+      telemetry: telemetry.source !== "none" ? { ...telemetry, updatedAtMs: 0 } : null,
+    };
+    const serialized = JSON.stringify(normalized);
     if (serialized === lastSavedJsonRef.current) return;
     lastSavedJsonRef.current = serialized;
-    setState({ snapshot: data } as unknown as Parameters<typeof setState>[0]);
-  }, [data, setState]);
+    setState(normalized as unknown as Parameters<typeof setState>[0]);
+  }, [data, telemetry, setState]);
 
   useEffect(() => {
     const suffix = data.hostLabel ? ` · ${data.hostLabel}` : "";
@@ -779,6 +912,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
 
         <StatusBody
           data={data}
+          telemetry={telemetry}
           theme={theme}
           compact={false}
           masked={masked}

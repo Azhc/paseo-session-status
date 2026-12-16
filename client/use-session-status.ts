@@ -8,11 +8,15 @@ import {
   type PluginPaseoApi,
 } from "@getpaseo/plugin/client";
 import {
+  emptyTelemetry,
+  inferContextWindowMaxTokens,
   parseAgentSession,
+  readSessionTelemetryRpc,
   resolveSessionStatusRpc,
   type AgentLike,
   type ResolvedHostPaths,
   type SessionStatusData,
+  type SessionTelemetry,
   type WorkspaceLike,
 } from "../shared/status";
 
@@ -62,6 +66,81 @@ function buildSessionStatus(input: {
     contextMaxTokens: effectiveAgent.lastUsage?.contextWindowMaxTokens ?? null,
     totalCostUsd: effectiveAgent.lastUsage?.totalCostUsd ?? null,
   };
+}
+
+/**
+ * Merges server-side file telemetry with Paseo protocol agent.lastUsage as fallback.
+ */
+export function mergeTelemetryWithAgentUsage(
+  serverTelemetry: SessionTelemetry | null,
+  agent: AgentLike | null,
+): SessionTelemetry {
+  if (serverTelemetry && serverTelemetry.source !== "none") {
+    const usage = agent?.lastUsage;
+    const contextMax =
+      usage?.contextWindowMaxTokens ?? serverTelemetry.contextMaxTokens;
+    const contextUsed =
+      serverTelemetry.contextUsedTokens ?? usage?.contextWindowUsedTokens ?? null;
+    const contextPercent =
+      contextUsed !== null && contextMax && contextMax > 0
+        ? Math.min(100, Math.round((contextUsed / contextMax) * 1000) / 10)
+        : serverTelemetry.contextPercent;
+
+    return {
+      ...serverTelemetry,
+      model: serverTelemetry.model ?? agent?.model ?? agent?.runtimeInfo?.model ?? null,
+      contextUsedTokens: contextUsed,
+      contextMaxTokens: contextMax,
+      contextPercent,
+    };
+  }
+
+  const usage = agent?.lastUsage;
+  if (
+    usage &&
+    (typeof usage.contextWindowUsedTokens === "number" ||
+      typeof usage.inputTokens === "number" ||
+      typeof usage.outputTokens === "number")
+  ) {
+    const model = agent?.model ?? agent?.runtimeInfo?.model ?? null;
+    const used =
+      usage.contextWindowUsedTokens ??
+      ((usage.inputTokens ?? 0) + (usage.cachedInputTokens ?? 0) || null);
+    const max =
+      usage.contextWindowMaxTokens ??
+      inferContextWindowMaxTokens(model, agent?.provider);
+    const pct =
+      used !== null && max > 0 ? Math.min(100, Math.round((used / max) * 1000) / 10) : null;
+    const cached = usage.cachedInputTokens ?? null;
+    const newIn =
+      used !== null && cached !== null ? Math.max(0, used - cached) : (usage.inputTokens ?? null);
+    const hitRate =
+      used !== null && used > 0 && cached !== null
+        ? Math.round((cached / used) * 1000) / 10
+        : null;
+    const total =
+      (usage.inputTokens ?? 0) + (usage.cachedInputTokens ?? 0) + (usage.outputTokens ?? 0);
+
+    return {
+      ...emptyTelemetry(),
+      source: "paseo-usage",
+      model,
+      contextUsedTokens: used,
+      contextMaxTokens: max,
+      contextPercent: pct,
+      cachedInputTokens: cached,
+      newInputTokens: newIn,
+      cacheHitRate: hitRate,
+      sessionCacheHitRate: hitRate,
+      totalTokens: total > 0 ? total : used,
+      totalInputTokens: usage.inputTokens ?? null,
+      totalCacheReadTokens: cached,
+      totalOutputTokens: usage.outputTokens ?? null,
+      stepCount: total > 0 ? 1 : 0,
+    };
+  }
+
+  return serverTelemetry ?? emptyTelemetry();
 }
 
 /**
@@ -152,16 +231,22 @@ export function useSessionStatus(options: {
   workspaceId: string | null;
   host: { id: string; label: string };
   initialData?: SessionStatusData | null;
+  initialTelemetry?: SessionTelemetry | null;
 }) {
-  const { agentId, workspaceId, host, initialData } = options;
+  const { agentId, workspaceId, host, initialData, initialTelemetry } = options;
   const hostId = host.id;
   const hostLabel = host.label;
   const initialDataRef = useRef<SessionStatusData | null>(initialData ?? null);
+  const initialTelemetryRef = useRef<SessionTelemetry | null>(initialTelemetry ?? null);
 
   const paseo = usePaseo();
   const resolveHostPaths = useRpc(resolveSessionStatusRpc);
   const resolveHostPathsRef = useRef(resolveHostPaths);
   resolveHostPathsRef.current = resolveHostPaths;
+
+  const readTelemetry = useRpc(readSessionTelemetryRpc);
+  const readTelemetryRef = useRef(readTelemetry);
+  readTelemetryRef.current = readTelemetry;
 
   const agentSnap = useAgent(agentId);
   const effectiveWorkspaceId = agentSnap?.workspaceId ?? workspaceId;
@@ -173,7 +258,11 @@ export function useSessionStatus(options: {
     initialDataRef.current?.hostTarget ?? null,
   );
   const [hostPaths, setHostPaths] = useState<ResolvedHostPaths | null>(null);
+  const [serverTelemetry, setServerTelemetry] = useState<SessionTelemetry | null>(
+    initialTelemetryRef.current,
+  );
   const [refreshTick, setRefreshTick] = useState(0);
+  const [telemetryTick, setTelemetryTick] = useState(0);
 
   const agentHandle = useMemo(() => (agentId ? paseo.agents.ref(agentId) : null), [paseo, agentId]);
   const wsHandle = useMemo(
@@ -291,6 +380,8 @@ export function useSessionStatus(options: {
     [mergedAgent, agentId],
   );
   const resolvedCwd = mergedAgent?.cwd ?? mergedWorkspace?.workspaceDirectory ?? "";
+  const resolvedModel = mergedAgent?.model ?? mergedAgent?.runtimeInfo?.model ?? null;
+  const agentStatus = mergedAgent?.status ?? null;
 
   // Resolve real hostname & transcript paths on the target host daemon
   useEffect(() => {
@@ -320,6 +411,47 @@ export function useSessionStatus(options: {
     refreshTick,
   ]);
 
+  // Read live telemetry from host daemon (server-cached by mtime+size)
+  useEffect(() => {
+    if (!agentId) return;
+    let active = true;
+    readTelemetryRef
+      .current({
+        agentId,
+        provider: parsedIds.provider,
+        cwd: resolvedCwd,
+        cliId: parsedIds.cliId,
+        rawSessionId: parsedIds.rawSessionId,
+        model: resolvedModel,
+      })
+      .then((res) => {
+        if (active) setServerTelemetry(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    agentId,
+    parsedIds.provider,
+    parsedIds.cliId,
+    parsedIds.rawSessionId,
+    resolvedCwd,
+    resolvedModel,
+    agentStatus,
+    refreshTick,
+    telemetryTick,
+  ]);
+
+  // Gently poll telemetry every 4s only while the agent is actively running
+  useEffect(() => {
+    if (agentStatus !== "running") return;
+    const timer = setInterval(() => {
+      setTelemetryTick((n) => n + 1);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [agentStatus]);
+
   const data: SessionStatusData = useMemo(() => {
     if (!mergedAgent && initialDataRef.current && initialDataRef.current.paseoId === agentId) {
       return initialDataRef.current;
@@ -345,9 +477,14 @@ export function useSessionStatus(options: {
     hostPaths,
   ]);
 
+  const telemetry: SessionTelemetry = useMemo(
+    () => mergeTelemetryWithAgentUsage(serverTelemetry, mergedAgent),
+    [serverTelemetry, mergedAgent],
+  );
+
   const refresh = useCallback(() => {
     setRefreshTick((n) => n + 1);
   }, []);
 
-  return { data, refresh };
+  return { data, telemetry, refresh };
 }

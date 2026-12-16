@@ -1,7 +1,13 @@
-Session Status 为 Paseo 提供输入框上方的 Status 快捷弹窗、可常驻侧边栏或工作区的会话状态面板以及 `/status` 命令，用于集中查看并一键复制当前会话的主机信息、工作目录、Git 分支、Paseo ID、底层 CLI 会话 ID、恢复命令和宿主机本地对话文件路径。
+**会话状态与遥测 (`Session Status`)** 将轻量级实时会话遥测与 `/status` 一键复制面板融合到一个插件中，提供输入栏紧凑胶囊、双 Tab 快速弹窗、常驻侧边面板以及独立设置页。
 
-它适合经常跨多台 Paseo 主机和频繁开启新对话的工作流。点击输入框上方的 Status 胶囊会展开可滚动的简易弹窗，点击任意行即可复制完整值；顶部提供「复制全部」「交接模板（Markdown）」「展开面板」「脱敏切换」和「刷新」操作。展开为常驻面板后，最近一次解析的状态快照会保留在标签页状态中，切走再切回仍可直接查看。
+在聊天输入栏上方，插件最多显示 **2 个紧凑胶囊**（每个胶囊最多 2 项指标，总计最多选择 4 项），并带上下文进度环 SVG，避免文字截断和占用过多空间。你可以在 **设置 → 会话状态 (Status)** 中一键开关输入栏胶囊、切换响应时间口径（首字延迟 TTFT / 单步响应耗时），并从上下文占用量、上下文占比、生成速率 (`t/s`)、响应时间、会话累计 Token (`Σ`)、缓存命中率 6 项指标中自由组合（带实时预览与一键重置）。
 
-无需任何账号、Token 或额外配置。斜杠命令支持 `/status`（复制纯文本状态）、`/status md` 或 `/status handoff`（复制 Markdown 交接卡片）以及 `/status panel`（打开常驻面板），同时在命令面板中提供对应快捷操作。
+点击任意胶囊打开顶部带快捷操作栏（复制全部 `/status`、交接模板、展开面板、脱敏打码、刷新）的双 Tab 弹窗：
+- **概览遥测**：展示上下文窗口占用总量/上限/百分比、多色分类占比条（消息、系统提示、系统工具、技能与子 Agent、规则与 MCP、剩余空间，支持展开全部细分项）、缓存复用与本步新增输入对比条，以及 4 项核心 KPI 卡片——会话累计 Token（含输入/缓存/输出拆解）、生成速率（最近与均值）、首字延迟 TTFT（最近与均值）、单步响应耗时（最近与均值）。
+- **状态与路径**：保留原有全部一键复制能力，涵盖主机、工作目录、Git 分支、Paseo ID、底层 CLI 会话 ID（支持 Antigravity `agy`、Claude Code、Codex、Pi、Hermes、OMP、OpenCode）、原生恢复命令、对话文件路径、会话目录与 Paseo Agent 记录路径。
 
-客户端侧仅读取 Paseo 暴露的 Agent、Workspace 和 Host 元数据，并自动解析 Antigravity (`agy`)、Claude Code、Codex、Pi、Hermes、OMP、OpenCode 等驱动的底层会话 ID 与恢复命令。宿主机 Daemon 侧通过只读的 `status.resolve` RPC 获取 `os.hostname()`、`os.platform()`、`os.homedir()` 与 `PASEO_HOME`，并仅使用有界目录遍历与 `fs.stat` 定位 `~/.paseo/agents/*/<agentId>.json` 与底层对话文件路径；不读取任何对话或配置文件正文，不执行外部命令，不写删文件，也不发起任何网络请求。
+点击「展开面板」可在 Explorer 侧边栏或工作区标签页同时查看完整的遥测与状态路径信息，并将最新快照保存在 `tab.state` 中。插件同时提供 `/status`（复制简洁纯文本状态）、`/status md` 或 `/status handoff`（复制跨会话 Markdown 交接模板）、`/status panel` 及对应的 Command Center 命令。
+
+插件无需任何账号、Token 或外部配置。宿主机服务端仅提供只读 RPC（`status.resolve`、`status.telemetry`）与主机级设置存储（`preferences`）：
+- `status.resolve` 仅读取主机名、平台、`PASEO_HOME`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME`，通过路径防穿越校验与受限 `fs.stat` / `fs.readdir` 定位记录与对话文件路径。
+- `status.telemetry` 严格只读当前会话的本地遥测统计：使用 Node 内置只读 `node:sqlite` 读取 Antigravity `conversations/<id>.db`（`gen_metadata` 表），并使用受限流式 JSONL 读取器解析 Antigravity `transcript.jsonl`、Claude Code `~/.claude/projects/*/<id>.jsonl` 与 Codex `~/.codex/sessions/*/<id>.jsonl`，其余 Provider 自动回退 Paseo 协议 `agent.lastUsage`。所有文件读取均经过单段 ID 校验、`lstat` 非软链校验与基准目录边界检查，仅提取数值与分类权重统计，绝不向前端回传对话正文，且无文件写入、无子进程执行、无网络请求。

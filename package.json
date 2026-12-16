@@ -1,9 +1,9 @@
 {
   "name": "paseo-session-status",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
-  "description": "Display and one-click copy host, workspace, CWD, Paseo ID, CLI session ID, resume command, and transcript path in a compact status panel.",
+  "description": "Unified Paseo status & telemetry plugin: compact composer pills (context, speed, TTFT/turn latency, total tokens, cache hit), dual-tab popover with context breakdown & one-click copy, persistent panel, and host settings.",
   "files": [
     "LICENSE",
     "paseo-plugin.json",
