@@ -1208,6 +1208,198 @@ async function parseCodexJsonl(
   return result;
 }
 
+async function parsePiJsonl(
+  filePath: string,
+  fallbackModel: string | null,
+): Promise<SessionTelemetry | null> {
+  const st = await safeLstatRegular(filePath);
+  if (!st) return null;
+  const fingerprint = `${st.mtimeMs}:${st.size}`;
+  const cacheKey = `pi-jsonl:${filePath}`;
+  const cached = getCached(cacheKey, fingerprint);
+  if (cached) return cached;
+
+  let latestModel: string | null = fallbackModel;
+  let latestUsed: number | null = null;
+  let latestCache: number | null = null;
+  let latestNew: number | null = null;
+
+  let totalInput = 0;
+  let totalCacheRead = 0;
+  let totalOutput = 0;
+  let stepCount = 0;
+
+  let lastOriginMs: number | null = null;
+  let lastTurnMs: number | null = null;
+  let turnSum = 0;
+  let turnCount = 0;
+  let lastSpeed: number | null = null;
+  let speedOutSum = 0;
+  let speedDurSum = 0;
+
+  let weights = {
+    user_messages: 0,
+    agent_responses: 0,
+    tool_calls: 0,
+    system_prompt: 0,
+  };
+
+  const ok = await forEachJsonlLine(filePath, (obj) => {
+    const type = typeof obj.type === "string" ? obj.type : "";
+    const atMs = parseTimestampMs(obj.timestamp);
+
+    if (type === "model_change") {
+      if (typeof obj.modelId === "string" && obj.modelId) {
+        latestModel = obj.modelId;
+      }
+      return;
+    }
+
+    if (type === "compaction") {
+      // Reset approximate content weights after compaction
+      weights = { user_messages: 0, agent_responses: 0, tool_calls: 0, system_prompt: 4_000 };
+      return;
+    }
+
+    if (type !== "message") return;
+    const msg = obj.message as Record<string, unknown> | undefined;
+    if (!msg) return;
+
+    const role = typeof msg.role === "string" ? msg.role : "";
+    const msgAtMs = parseTimestampMs(msg.timestamp) ?? atMs;
+
+    if (role === "user") {
+      if (msgAtMs !== null) lastOriginMs = msgAtMs;
+      const content = msg.content;
+      if (typeof content === "string") weights.user_messages += content.length;
+      else if (Array.isArray(content)) weights.user_messages += JSON.stringify(content).length;
+      return;
+    }
+
+    if (role === "toolResult") {
+      if (msgAtMs !== null) lastOriginMs = msgAtMs;
+      const content = msg.content;
+      if (content) weights.tool_calls += JSON.stringify(content).length;
+      return;
+    }
+
+    if (role === "assistant") {
+      if (typeof msg.model === "string" && msg.model) latestModel = msg.model;
+      else if (typeof msg.responseModel === "string" && msg.responseModel) {
+        latestModel = msg.responseModel;
+      }
+
+      const content = msg.content;
+      if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== "object") continue;
+          const b = block as Record<string, unknown>;
+          const len = JSON.stringify(b).length;
+          if (b.type === "toolCall" || b.type === "tool_use") weights.tool_calls += len;
+          else weights.agent_responses += len;
+        }
+      }
+
+      const usage = msg.usage as Record<string, unknown> | undefined;
+      if (!usage) return;
+
+      const inp = nonNegInt(usage.input) ?? 0;
+      const cacheRead = nonNegInt(usage.cacheRead) ?? 0;
+      const cacheWrite = nonNegInt(usage.cacheWrite) ?? 0;
+      const out = nonNegInt(usage.output) ?? 0;
+      const stepNew = inp + cacheWrite;
+      const stepPrompt = stepNew + cacheRead;
+
+      if (stepPrompt > 0 || out > 0) {
+        stepCount += 1;
+        totalInput += stepNew;
+        totalCacheRead += cacheRead;
+        totalOutput += out;
+
+        if (stepPrompt > 0) {
+          latestUsed = stepPrompt;
+          latestCache = cacheRead;
+          latestNew = stepNew;
+        }
+
+        let dur = nonNegInt(msg.durationMs);
+        if (dur === null && lastOriginMs !== null && msgAtMs !== null && msgAtMs > lastOriginMs) {
+          const delta = msgAtMs - lastOriginMs;
+          if (delta >= 25 && delta < 600_000) dur = Math.round(delta);
+        }
+        if (dur !== null && dur >= 25 && dur < 3_600_000) {
+          lastTurnMs = dur;
+          turnSum += dur;
+          turnCount += 1;
+          const spd = computeSpeed(out, dur);
+          if (spd !== null) {
+            lastSpeed = spd;
+            speedOutSum += out;
+            speedDurSum += dur;
+          }
+        }
+        if (msgAtMs !== null) lastOriginMs = msgAtMs;
+      }
+    }
+  });
+
+  if (!ok || (stepCount === 0 && latestUsed === null)) return null;
+
+  const contextMax = inferContextWindowMaxTokens(latestModel, "pi");
+  const contextPercent =
+    latestUsed !== null && contextMax > 0
+      ? Math.min(100, Math.round((latestUsed / contextMax) * 1000) / 10)
+      : null;
+  const cacheHitRate =
+    latestUsed !== null && latestUsed > 0 && latestCache !== null
+      ? Math.min(100, Math.max(0, Math.round((latestCache / latestUsed) * 1000) / 10))
+      : null;
+  const totalPrompt = totalInput + totalCacheRead;
+  const sessionCacheHitRate =
+    totalPrompt > 0
+      ? Math.min(100, Math.max(0, Math.round((totalCacheRead / totalPrompt) * 1000) / 10))
+      : null;
+
+  const breakdownMap =
+    latestUsed !== null
+      ? allocateLargestRemainder(latestUsed, [
+          ["user_messages", weights.user_messages],
+          ["agent_responses", weights.agent_responses],
+          ["tool_calls", weights.tool_calls],
+          ["system_prompt", Math.max(weights.system_prompt, 4_000)],
+        ])
+      : new Map<ContextCategoryKey, number>();
+
+  const result: SessionTelemetry = {
+    source: "pi-jsonl",
+    model: latestModel,
+    contextUsedTokens: latestUsed,
+    contextMaxTokens: contextMax,
+    contextPercent,
+    cachedInputTokens: latestCache,
+    newInputTokens: latestNew,
+    cacheHitRate,
+    sessionCacheHitRate,
+    totalTokens: totalInput + totalCacheRead + totalOutput,
+    totalInputTokens: totalInput,
+    totalCacheReadTokens: totalCacheRead,
+    totalOutputTokens: totalOutput,
+    stepCount,
+    lastSpeedTokPerSec: lastSpeed,
+    avgSpeedTokPerSec: computeSpeed(speedOutSum, speedDurSum),
+    lastTtftMs: null,
+    avgTtftMs: null,
+    lastTurnDurationMs: lastTurnMs,
+    avgTurnDurationMs: turnCount > 0 ? Math.round(turnSum / turnCount) : null,
+    breakdownExact: false,
+    breakdown: breakdownMapToArray(breakdownMap),
+    updatedAtMs: Date.now(),
+  };
+
+  setCached(cacheKey, fingerprint, result);
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // Main RPC Handler: status.telemetry
 // ---------------------------------------------------------------------------
@@ -1241,7 +1433,24 @@ export async function readSessionTelemetry(
       const jsonlResult = await parseAntigravityJsonl(transcriptPath, fallbackModel);
       if (jsonlResult) return jsonlResult;
     }
+    // 4. Pi / OMP
+  if (provider.includes("pi") || provider.includes("omp")) {
+    const { transcriptPath } = await resolveProviderTranscript(
+      input.provider,
+      input.cwd,
+      input.cliId,
+      input.rawSessionId,
+      homeDir,
+      paseoHome,
+    );
+    if (transcriptPath) {
+      const res = await parsePiJsonl(transcriptPath, fallbackModel);
+      if (res) return res;
+    }
     return emptyTelemetry();
+  }
+
+  return emptyTelemetry();
   }
 
   // 2. Claude Code
@@ -1258,7 +1467,24 @@ export async function readSessionTelemetry(
       const res = await parseClaudeJsonl(transcriptPath, fallbackModel);
       if (res) return res;
     }
+    // 4. Pi / OMP
+  if (provider.includes("pi") || provider.includes("omp")) {
+    const { transcriptPath } = await resolveProviderTranscript(
+      input.provider,
+      input.cwd,
+      input.cliId,
+      input.rawSessionId,
+      homeDir,
+      paseoHome,
+    );
+    if (transcriptPath) {
+      const res = await parsePiJsonl(transcriptPath, fallbackModel);
+      if (res) return res;
+    }
     return emptyTelemetry();
+  }
+
+  return emptyTelemetry();
   }
 
   // 3. Codex
@@ -1273,6 +1499,40 @@ export async function readSessionTelemetry(
     );
     if (transcriptPath) {
       const res = await parseCodexJsonl(transcriptPath, fallbackModel);
+      if (res) return res;
+    }
+    // 4. Pi / OMP
+  if (provider.includes("pi") || provider.includes("omp")) {
+    const { transcriptPath } = await resolveProviderTranscript(
+      input.provider,
+      input.cwd,
+      input.cliId,
+      input.rawSessionId,
+      homeDir,
+      paseoHome,
+    );
+    if (transcriptPath) {
+      const res = await parsePiJsonl(transcriptPath, fallbackModel);
+      if (res) return res;
+    }
+    return emptyTelemetry();
+  }
+
+  return emptyTelemetry();
+  }
+
+  // 4. Pi / OMP
+  if (provider.includes("pi") || provider.includes("omp")) {
+    const { transcriptPath } = await resolveProviderTranscript(
+      input.provider,
+      input.cwd,
+      input.cliId,
+      input.rawSessionId,
+      homeDir,
+      paseoHome,
+    );
+    if (transcriptPath) {
+      const res = await parsePiJsonl(transcriptPath, fallbackModel);
       if (res) return res;
     }
     return emptyTelemetry();

@@ -10,4 +10,4 @@
 
 插件无需任何账号、Token 或外部配置。宿主机服务端仅提供只读 RPC（`status.resolve`、`status.telemetry`）与主机级设置存储（`preferences`）：
 - `status.resolve` 仅读取主机名、平台、`PASEO_HOME`、`CLAUDE_CONFIG_DIR`、`CODEX_HOME`，通过路径防穿越校验与受限 `fs.stat` / `fs.readdir` 定位记录与对话文件路径。
-- `status.telemetry` 严格只读当前会话的本地遥测统计：使用 Node 内置只读 `node:sqlite` 读取 Antigravity `conversations/<id>.db`（`gen_metadata` 表），并使用受限流式 JSONL 读取器解析 Antigravity `transcript.jsonl`、Claude Code `~/.claude/projects/*/<id>.jsonl` 与 Codex `~/.codex/sessions/*/<id>.jsonl`，其余 Provider 自动回退 Paseo 协议 `agent.lastUsage`。所有文件读取均经过单段 ID 校验、`lstat` 非软链校验与基准目录边界检查，仅提取数值与分类权重统计，绝不向前端回传对话正文，且无文件写入、无子进程执行、无网络请求。
+- `status.telemetry` 严格只读当前会话的本地遥测统计：使用 Node 内置只读 `node:sqlite` 读取 Antigravity `conversations/<id>.db`（`gen_metadata` 表），并使用受限流式 JSONL 读取器解析 Antigravity `transcript.jsonl`、Claude Code `~/.claude/projects/*/<id>.jsonl`、Codex `~/.codex/sessions/*/<id>.jsonl` 与 Pi/OMP `~/.pi/agent/sessions/*/*<id>*.jsonl`，其余 Provider 自动回退 Paseo 协议 `agent.lastUsage`。所有文件读取均经过单段 ID 校验、`lstat` 非软链校验与基准目录边界检查，仅提取数值与分类权重统计，绝不向前端回传对话正文，且无文件写入、无子进程执行、无网络请求。

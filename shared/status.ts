@@ -30,6 +30,7 @@ export const SessionTelemetrySchema = z.object({
     "antigravity-jsonl",
     "claude-jsonl",
     "codex-jsonl",
+    "pi-jsonl",
     "paseo-usage",
     "none",
   ]),

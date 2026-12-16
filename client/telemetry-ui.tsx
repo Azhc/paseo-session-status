@@ -290,8 +290,14 @@ export function SessionTelemetryView({
   const cachedTokens = telemetry.cachedInputTokens;
   const newInputTokens = telemetry.newInputTokens;
   const hasCacheSplit =
-    cachedTokens !== null && newInputTokens !== null && cachedTokens + newInputTokens > 0;
-  const cachePct = hasCacheSplit ? (cachedTokens / (cachedTokens + newInputTokens)) * 100 : null;
+    cachedTokens !== null &&
+    newInputTokens !== null &&
+    cachedTokens >= 0 &&
+    newInputTokens >= 0 &&
+    cachedTokens + newInputTokens > 0;
+  const cachePct = hasCacheSplit
+    ? Math.min(100, Math.max(0, (cachedTokens / (cachedTokens + newInputTokens)) * 100))
+    : null;
   const newPct = cachePct !== null ? Math.max(0, 100 - cachePct) : null;
 
   if (!hasData) {

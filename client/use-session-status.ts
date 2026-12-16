@@ -111,15 +111,29 @@ export function mergeTelemetryWithAgentUsage(
       inferContextWindowMaxTokens(model, agent?.provider);
     const pct =
       used !== null && max > 0 ? Math.min(100, Math.round((used / max) * 1000) / 10) : null;
-    const cached = usage.cachedInputTokens ?? null;
-    const newIn =
-      used !== null && cached !== null ? Math.max(0, used - cached) : (usage.inputTokens ?? null);
-    const hitRate =
-      used !== null && used > 0 && cached !== null
-        ? Math.round((cached / used) * 1000) / 10
+    const totalInput = usage.inputTokens ?? 0;
+    const totalCached = usage.cachedInputTokens ?? 0;
+    const totalOutput = usage.outputTokens ?? 0;
+    const totalPrompt = totalInput + totalCached;
+    const sessionHitRate =
+      totalPrompt > 0
+        ? Math.min(100, Math.max(0, Math.round((totalCached / totalPrompt) * 1000) / 10))
         : null;
-    const total =
-      (usage.inputTokens ?? 0) + (usage.cachedInputTokens ?? 0) + (usage.outputTokens ?? 0);
+
+    // Paseo's AgentUsage fields (inputTokens/cachedInputTokens) are cumulative session totals,
+    // whereas contextWindowUsedTokens is the current single-step window. Only treat cachedInputTokens
+    // as a single-step cache split when it cannot exceed the current context window.
+    const isSingleStepUsage =
+      used !== null && totalCached <= used && totalPrompt <= used * 1.05;
+    const stepCached = isSingleStepUsage ? totalCached : null;
+    const stepNewIn =
+      isSingleStepUsage && used !== null ? Math.max(0, used - totalCached) : null;
+    const stepHitRate =
+      isSingleStepUsage && used !== null && used > 0
+        ? Math.min(100, Math.max(0, Math.round((totalCached / used) * 1000) / 10))
+        : sessionHitRate;
+
+    const total = totalInput + totalCached + totalOutput;
 
     return {
       ...emptyTelemetry(),
@@ -128,14 +142,14 @@ export function mergeTelemetryWithAgentUsage(
       contextUsedTokens: used,
       contextMaxTokens: max,
       contextPercent: pct,
-      cachedInputTokens: cached,
-      newInputTokens: newIn,
-      cacheHitRate: hitRate,
-      sessionCacheHitRate: hitRate,
+      cachedInputTokens: stepCached,
+      newInputTokens: stepNewIn,
+      cacheHitRate: stepHitRate,
+      sessionCacheHitRate: sessionHitRate,
       totalTokens: total > 0 ? total : used,
-      totalInputTokens: usage.inputTokens ?? null,
-      totalCacheReadTokens: cached,
-      totalOutputTokens: usage.outputTokens ?? null,
+      totalInputTokens: totalInput > 0 ? totalInput : null,
+      totalCacheReadTokens: totalCached > 0 ? totalCached : null,
+      totalOutputTokens: totalOutput > 0 ? totalOutput : null,
       stepCount: total > 0 ? 1 : 0,
     };
   }

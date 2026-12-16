@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import {
   useTranslation,
   useWorkspaceLayout,
@@ -401,8 +401,36 @@ function StatusBody({
 }) {
   const { t } = useTranslation(messages);
   const toast = useToast();
+  const { height: windowHeight } = useWindowDimensions();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Keep total popover height well inside Paseo's outer popover frame so the inner
+  // ScrollView always owns overflow instead of getting clipped by the host container.
+  const popoverScrollMaxHeight = useMemo(() => {
+    const safeHeight = Number.isFinite(windowHeight) && windowHeight > 0 ? windowHeight : 800;
+    const cap = safeHeight >= 960 ? 390 : 350;
+    return Math.max(220, Math.min(cap, Math.floor(safeHeight - 310)));
+  }, [windowHeight]);
+
+  const popoverScrollStyle = useMemo<ViewStyle>(
+    () =>
+      ({
+        maxHeight: popoverScrollMaxHeight,
+        width: "100%",
+        flexGrow: 0,
+        flexShrink: 1,
+        ...(Platform.OS === "web"
+          ? {
+              overflowY: "auto",
+              overflowX: "hidden",
+              overscrollBehavior: "contain",
+              WebkitOverflowScrolling: "touch",
+            }
+          : {}),
+      }) as ViewStyle,
+    [popoverScrollMaxHeight],
+  );
 
   useEffect(() => {
     return () => {
@@ -712,10 +740,12 @@ function StatusBody({
 
       {compact ? (
         <ScrollView
-          style={{ maxHeight: 420, width: "100%" }}
-          contentContainerStyle={{ paddingRight: 8, paddingBottom: 6 }}
+          key={effectiveTab}
+          style={popoverScrollStyle}
+          contentContainerStyle={{ paddingRight: 8, paddingBottom: 8, flexGrow: 0 }}
           showsVerticalScrollIndicator
           nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
         >
           {effectiveTab === "telemetry" ? telemetryContent : statusGroupsContent}
         </ScrollView>

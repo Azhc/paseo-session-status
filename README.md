@@ -21,7 +21,7 @@ A lightweight, read-only plugin for [Paseo](https://paseo.sh) that fuses **live 
   - **Copy Handoff** or `/status md` / `/status handoff` — Markdown handoff block for new chats.
   - **Privacy Mask Toggle** — mask/unmask IDs before sharing screenshots.
 - **Multi-Provider Support**:
-  - Live telemetry for **Antigravity (`agy`)** (exact SQLite `gen_metadata` TTFT, duration, and 9-category breakdown + JSONL fallback), **Claude Code**, **Codex**, plus automatic Paseo protocol `agent.lastUsage` fallback for **Pi**, **Hermes**, **OMP**, and **OpenCode**.
+  - Live telemetry for **Antigravity (`agy`)** (exact SQLite `gen_metadata` TTFT, duration, and 9-category breakdown + JSONL fallback), **Claude Code**, **Codex**, and **Pi / OMP** (exact per-step usage and `durationMs`), plus automatic Paseo protocol `agent.lastUsage` fallback for **Hermes** and **OpenCode**.
 - **Localized**: Built-in English and Simplified Chinese (`zh-CN`).
 
 ## Installation
@@ -49,7 +49,7 @@ paseo plugin add /path/to/paseo-session-status
 - **Zero network requests, zero subprocesses, zero runtime npm dependencies**.
 - **Strictly read-only local inspection**:
   - `status.resolve` checks path existence with `fs.stat` / bounded `fs.readdir` and `os.hostname()`.
-  - `status.telemetry` reads only numeric usage, timing, and category byte-weight telemetry for the active session ID using Node's built-in read-only `node:sqlite` (Antigravity `conversations/<id>.db`) and bounded streaming JSONL readers (Antigravity / Claude Code / Codex).
+  - `status.telemetry` reads only numeric usage, timing, and category byte-weight telemetry for the active session ID using Node's built-in read-only `node:sqlite` (Antigravity `conversations/<id>.db`) and bounded streaming JSONL readers (Antigravity / Claude Code / Codex / Pi).
   - Conversation text and secrets are never returned to the client.
 - **Path traversal & symlink protection**: All session/agent IDs are validated as single segments and confined inside their base directories with `lstat` regular-file checks.
 
