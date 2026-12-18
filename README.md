@@ -15,7 +15,7 @@ A lightweight, read-only plugin for [Paseo](https://paseo.sh) that fuses **live 
 - **Three-Tab Popover & Unified Persistent Panel**:
   - **Overview Tab**: Context window fill bar, multi-color category breakdown (Messages, System Prompt, System Tools, Skills & Subagents, Rules & MCP, Free Space — expandable to all granular categories), cached vs. new input bar, and 4 KPI tiles (Cumulative Tokens, Output Speed, First Token Latency TTFT, and Step/Turn Duration).
   - **Status & Paths Tab**: One-click copy for Host, CWD, Workspace, Git Branch, Paseo ID, CLI Session ID, Resume Command, Transcript Path, Session Dir, and Paseo Record.
-  - **Context Tab**: Lists the MCP servers (tools, instructions, source), skills, and instruction files (AGENTS.md / CLAUDE.md / MEMORY.md) actually loaded by the current session. Click any row for a detail page with a back button and full content.
+  - **Context Tab**: Lists the MCP servers (tools, instructions, source), skills, and instruction files (AGENTS.md / CLAUDE.md / MEMORY.md) actually loaded by the current session, with **Project / Global / Builtin / Memory / Managed** scope badges. MCP scope is resolved from the recorded source path or a server-name lookup in provider config files (names only, never config values). Click any row for a detail page with a back button and full content.
   - **Persistent Agent Panel**: Pin to Explorer or a workspace tab to show Telemetry, Status & Paths, and Context together with tab-state snapshot caching.
 - **Clean Copy & Handoff**:
   - **Copy `/status`** or `/status` — concise plain-text status block.
@@ -52,7 +52,7 @@ paseo plugin add /path/to/paseo-session-status
 - **Strictly read-only local inspection**:
   - `status.resolve` checks path existence with `fs.stat` / bounded `fs.readdir` and `os.hostname()`.
   - `status.telemetry` reads only numeric usage, timing, and category byte-weight telemetry for the active session ID using Node's built-in read-only `node:sqlite` (Antigravity `conversations/<id>.db`) and bounded streaming JSONL readers (Antigravity / Claude Code / Codex / Pi).
-  - `status.context` parses the active session's own loaded MCP / skill / instruction snapshot and reads recorded `SKILL.md` and instruction files (such as `AGENTS.md`) from allow-listed local paths, capped at 64 KB per file. Conversation text is never returned to the client.
+  - `status.context` parses the active session's own loaded MCP / skill / instruction snapshot and reads recorded `SKILL.md` and instruction files (such as `AGENTS.md`) from allow-listed local paths, capped at 64 KB per file. For MCP scope classification it also reads provider MCP config files to extract server names only (no config values or secrets are returned). Conversation text is never returned to the client.
 - **Path traversal & symlink protection**: All session/agent IDs are validated as single segments and confined inside their base directories with `lstat` regular-file checks.
 
 ## Development

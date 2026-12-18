@@ -4,6 +4,7 @@ import { useTranslation, type PluginHostProps } from "@getpaseo/plugin/client";
 import type {
   LoadedInstruction,
   LoadedMcpServer,
+  LoadedScope,
   LoadedSkill,
   SessionContextSnapshot,
 } from "../shared/status";
@@ -135,6 +136,40 @@ function StatusBadge({
   );
 }
 
+function ScopeBadge({ scope, theme }: { scope: LoadedScope; theme: PluginTheme }) {
+  const { t } = useTranslation(messages);
+  const fs = getTypeScale(theme);
+  let label = t("scopeUnknown");
+  let color = theme.colors.foregroundMuted;
+  if (scope === "project") {
+    label = t("scopeProject");
+    color = "#58a6ff";
+  } else if (scope === "global") {
+    label = t("scopeGlobal");
+  } else if (scope === "builtin") {
+    label = t("scopeBuiltin");
+    color = "#a371f7";
+  } else if (scope === "memory") {
+    label = t("scopeMemory");
+    color = "#3fb950";
+  } else if (scope === "managed") {
+    label = t("scopeManaged");
+    color = "#3fb950";
+  }
+  return (
+    <Text
+      style={{
+        fontFamily: UI_FONT,
+        fontSize: fs.chip,
+        fontWeight: "600",
+        color,
+      }}
+    >
+      {label}
+    </Text>
+  );
+}
+
 function RowShell({
   onPress,
   isLast,
@@ -230,6 +265,7 @@ function McpServerRow({
         >
           {server.name}
         </Text>
+        <ScopeBadge scope={server.scope} theme={theme} />
         <Text
           style={{
             fontFamily: UI_FONT,
@@ -282,6 +318,7 @@ function SkillRow({
         >
           {skill.name}
         </Text>
+        <ScopeBadge scope={skill.scope} theme={theme} />
         <Text
           style={{
             fontFamily: UI_FONT,
@@ -373,6 +410,7 @@ function McpDetail({
             {server.name}
           </Text>
           <StatusBadge status={server.status} theme={theme} />
+          <ScopeBadge scope={server.scope} theme={theme} />
           <Text
             style={{
               fontFamily: UI_FONT,
@@ -545,6 +583,7 @@ function SkillDetail({
           >
             {skill.contentStatus === "loaded" ? t("ctxLoaded") : t("ctxUnavailable")}
           </Text>
+          <ScopeBadge scope={skill.scope} theme={theme} />
         </View>
       </View>
 
@@ -655,6 +694,7 @@ function InstructionRow({
         >
           {instruction.name}
         </Text>
+        <ScopeBadge scope={instruction.scope} theme={theme} />
         <Text
           style={{
             fontFamily: UI_FONT,
@@ -696,16 +736,18 @@ function InstructionDetail({
     <View style={{ gap: 12 }}>
       <DetailBack label={t("ctxBack")} onBack={onBack} theme={theme} />
       <View style={{ gap: 4 }}>
-        <Text
-          style={{
-            fontFamily: UI_FONT,
-            fontSize: fs.chip,
-            color: theme.colors.foregroundMuted,
-          }}
-        >
-          {t("ctxInstructionDetail")}
-          {instruction.scope ? ` · ${instruction.scope}` : ""}
-        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text
+            style={{
+              fontFamily: UI_FONT,
+              fontSize: fs.chip,
+              color: theme.colors.foregroundMuted,
+            }}
+          >
+            {t("ctxInstructionDetail")}
+          </Text>
+          <ScopeBadge scope={instruction.scope} theme={theme} />
+        </View>
         <Text
           selectable
           style={{

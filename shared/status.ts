@@ -112,9 +112,21 @@ export const LoadedMcpToolSchema = z.object({
 
 export type LoadedMcpTool = z.infer<typeof LoadedMcpToolSchema>;
 
+export const LoadedScopeSchema = z.enum([
+  "project",
+  "global",
+  "builtin",
+  "memory",
+  "managed",
+  "unknown",
+]);
+
+export type LoadedScope = z.infer<typeof LoadedScopeSchema>;
+
 export const LoadedMcpServerSchema = z.object({
   name: z.string(),
   status: z.enum(["loaded", "pending", "needs_auth", "failed"]),
+  scope: LoadedScopeSchema,
   source: z.string().nullable(),
   instructions: z.string().nullable(),
   tools: z.array(LoadedMcpToolSchema),
@@ -134,6 +146,7 @@ export const LoadedSkillContentStatusSchema = z.enum([
 export const LoadedSkillSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
+  scope: LoadedScopeSchema,
   location: z.string().nullable(),
   content: z.string().nullable(),
   contentStatus: LoadedSkillContentStatusSchema,
@@ -145,7 +158,7 @@ export type LoadedSkill = z.infer<typeof LoadedSkillSchema>;
 export const LoadedInstructionSchema = z.object({
   name: z.string(),
   path: z.string().nullable(),
-  scope: z.string().nullable(),
+  scope: LoadedScopeSchema,
   content: z.string().nullable(),
   truncated: z.boolean(),
 });

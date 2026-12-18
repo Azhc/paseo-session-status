@@ -12,6 +12,7 @@ import {
   type LoadedMcpTool,
   type LoadedSkill,
   type LoadedInstruction,
+  type LoadedScope,
   type SessionContextSnapshot,
 } from "../shared/status";
 import { isInsideBase, isSafeSingleSegmentId, resolveProviderTranscript } from "./status";
@@ -19,6 +20,7 @@ import { resolveAntigravityDbPath } from "./telemetry";
 
 const MAX_JSONL_BYTES = 512 * 1024 * 1024;
 const MAX_SKILL_BYTES = 64 * 1024;
+const MAX_MCP_CONFIG_BYTES = 2 * 1024 * 1024;
 const MAX_MCP_INSTRUCTIONS = 4_000;
 const MAX_TOOL_DESCRIPTION = 600;
 const CONTEXT_CACHE_TTL_MS = 2_000;
@@ -288,6 +290,7 @@ async function buildSkill(
     description: string | null;
     location: string | null;
   },
+  cwd: string,
   homeDir: string,
   paseoHome: string,
   allowedRoots: string[],
@@ -296,11 +299,204 @@ async function buildSkill(
   return {
     name: input.name,
     description: input.description ?? read.description,
+    scope: classifyScope(input.location, cwd, homeDir, paseoHome),
     location: input.location,
     content: read.content,
     contentStatus: read.contentStatus,
     truncated: read.truncated,
   };
+}
+
+async function readConfigText(filePath: string): Promise<string | null> {
+  const st = await safeLstatRegular(filePath);
+  if (!st || st.size === 0 || st.size > MAX_MCP_CONFIG_BYTES) return null;
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+async function readJsonMcpServerNames(filePath: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  const text = await readConfigText(filePath);
+  if (!text) return names;
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    const obj = asRecord(parsed);
+    const servers = obj ? asRecord(obj.mcpServers) : null;
+    if (servers) {
+      for (const name of Object.keys(servers)) names.add(normalizeServerKey(name));
+    }
+  } catch {
+    // Ignore malformed config files
+  }
+  return names;
+}
+
+async function readTomlMcpServerNames(filePath: string): Promise<Set<string>> {
+  const names = new Set<string>();
+  const text = await readConfigText(filePath);
+  if (!text) return names;
+  const section = /^\s*\[mcp_servers\.(?:"([^"]+)"|'([^']+)'|([^\].\s]+))(?:\.[^\]]*)?\]\s*(?:#.*)?$/gm;
+  for (const match of text.matchAll(section)) {
+    const name = match[1] ?? match[2] ?? match[3];
+    if (name) names.add(normalizeServerKey(name));
+  }
+  return names;
+}
+
+async function collectMcpConfigScopes(
+  provider: string,
+  cwd: string,
+  homeDir: string,
+  paseoHome: string,
+): Promise<Map<string, LoadedScope>> {
+  const scopes = new Map<string, LoadedScope>();
+  const hasCwd = cwd.length > 0 && path.isAbsolute(cwd);
+  const addFrom = async (
+    filePath: string,
+    scope: LoadedScope,
+    reader: (file: string) => Promise<Set<string>>,
+  ) => {
+    let effectiveScope = scope;
+    if (scope === "project") {
+      const classified = classifyScope(filePath, cwd, homeDir, paseoHome);
+      if (classified !== "unknown") effectiveScope = classified;
+    }
+    const names = await reader(filePath);
+    for (const name of names) {
+      if (!name) continue;
+      if (effectiveScope === "project" || !scopes.has(name)) {
+        scopes.set(name, effectiveScope);
+      }
+    }
+  };
+
+  if (provider.includes("pi") || provider.includes("omp")) {
+    await addFrom(
+      path.join(homeDir, ".pi", "agent", "mcp.json"),
+      "global",
+      readJsonMcpServerNames,
+    );
+    await addFrom(
+      path.join(homeDir, ".pi", "agent", "mcp-adapter.json"),
+      "global",
+      readJsonMcpServerNames,
+    );
+    if (hasCwd) {
+      await addFrom(
+        path.join(cwd, ".pi", "mcp.json"),
+        "project",
+        readJsonMcpServerNames,
+      );
+      await addFrom(
+        path.join(cwd, ".pi", "mcp-adapter.json"),
+        "project",
+        readJsonMcpServerNames,
+      );
+    }
+    return scopes;
+  }
+
+  if (provider.includes("claude")) {
+    const claudeConfigDir = process.env.CLAUDE_CONFIG_DIR || path.join(homeDir, ".claude");
+    const globalConfig = path.join(homeDir, ".claude.json");
+    await addFrom(globalConfig, "global", readJsonMcpServerNames);
+    await addFrom(
+      path.join(claudeConfigDir, "settings.json"),
+      "global",
+      readJsonMcpServerNames,
+    );
+    if (hasCwd) {
+      await addFrom(
+        path.join(cwd, ".mcp.json"),
+        "project",
+        readJsonMcpServerNames,
+      );
+    }
+    return scopes;
+  }
+
+  if (provider.includes("codex")) {
+    await addFrom(
+      path.join(homeDir, ".codex", "config.toml"),
+      "global",
+      readTomlMcpServerNames,
+    );
+    if (hasCwd) {
+      await addFrom(
+        path.join(cwd, ".codex", "config.toml"),
+        "project",
+        readTomlMcpServerNames,
+      );
+    }
+    return scopes;
+  }
+
+  if (provider.includes("antigravity") || provider === "agy") {
+    await addFrom(
+      path.join(homeDir, ".gemini", "config", "mcp_config.json"),
+      "global",
+      readJsonMcpServerNames,
+    );
+    if (hasCwd) {
+      await addFrom(
+        path.join(cwd, ".gemini", "config", "mcp_config.json"),
+        "project",
+        readJsonMcpServerNames,
+      );
+    }
+  }
+  return scopes;
+}
+
+async function applyMcpConfigScopes(
+  snapshot: SessionContextSnapshot,
+  provider: string,
+  cwd: string,
+  homeDir: string,
+  paseoHome: string,
+): Promise<void> {
+  const unknown = snapshot.mcpServers.filter((server) => server.scope === "unknown");
+  if (unknown.length === 0) return;
+  const scopes = await collectMcpConfigScopes(provider, cwd, homeDir, paseoHome);
+  for (const server of unknown) {
+    const scope = scopes.get(normalizeServerKey(server.name));
+    if (scope) {
+      server.scope = scope;
+      continue;
+    }
+    const builtinKey = normalizeServerKey(server.name);
+    if (builtinKey === "paseo" || builtinKey === "codexapps") {
+      server.scope = "builtin";
+    }
+  }
+}
+
+function classifyScope(
+  target: string | null,
+  cwd: string,
+  homeDir: string,
+  paseoHome: string,
+): LoadedScope {
+  if (!target || target.includes("\0") || !path.isAbsolute(target)) return "unknown";
+  const resolved = path.resolve(target);
+  if (resolved.includes(`${path.sep}builtin${path.sep}`)) return "builtin";
+  const globalRoots = [
+    path.join(homeDir, ".claude"),
+    path.join(homeDir, ".codex"),
+    path.join(homeDir, ".pi"),
+    path.join(homeDir, ".agents"),
+    path.join(homeDir, ".gemini"),
+    path.join(homeDir, ".config"),
+    path.join(homeDir, ".local", "share"),
+    paseoHome,
+  ];
+  if (globalRoots.some((root) => isInsideBase(resolved, root))) return "global";
+  if (cwd && path.isAbsolute(cwd) && isInsideBase(resolved, cwd)) return "project";
+  if (isInsideBase(resolved, homeDir)) return "global";
+  return "unknown";
 }
 
 // ---------------------------------------------------------------------------
@@ -419,7 +615,7 @@ async function buildInstruction(
   input: {
     name?: string | null;
     path: string | null;
-    scope: string | null;
+    scope: LoadedScope;
     content: string | null;
   },
   allowedRoots: string[],
@@ -447,18 +643,18 @@ async function buildInstruction(
 
 function parsePiInstructions(projectContext: string): Array<{
   path: string | null;
-  scope: string | null;
+  scope: LoadedScope;
   content: string;
 }> {
   if (!projectContext) return [];
-  const results: Array<{ path: string | null; scope: string | null; content: string }> = [];
+  const results: Array<{ path: string | null; scope: LoadedScope; content: string }> = [];
   const pattern = /<project_instructions(?:\s+path="([^"]*)")?>([\s\S]*?)<\/project_instructions>/gi;
   for (const match of projectContext.matchAll(pattern)) {
     const content = match[2]?.trim();
     if (!content) continue;
     results.push({
       path: match[1] || null,
-      scope: "Project",
+      scope: "project",
       content,
     });
   }
@@ -467,6 +663,7 @@ function parsePiInstructions(projectContext: string): Array<{
 
 async function parsePiContext(
   filePath: string,
+  cwd: string,
   homeDir: string,
   paseoHome: string,
   allowedRoots: string[],
@@ -514,7 +711,7 @@ async function parsePiContext(
   const skillRecords = parsePiSkills(skillsText);
   const skills: LoadedSkill[] = [];
   for (const record of skillRecords) {
-    skills.push(await buildSkill(record, homeDir, paseoHome, allowedRoots));
+    skills.push(await buildSkill(record, cwd, homeDir, paseoHome, allowedRoots));
   }
 
   const mcpGroups = groupMcpTools(
@@ -539,6 +736,7 @@ async function parsePiContext(
   const mcpServers: LoadedMcpServer[] = Array.from(mcpGroups.values()).map((group) => ({
     name: group.serverKey,
     status: "loaded",
+    scope: "unknown",
     source: null,
     instructions: null,
     tools: group.tools,
@@ -552,7 +750,7 @@ async function parsePiContext(
         {
           name: record.path ? path.basename(record.path) : "AGENTS.md",
           path: record.path,
-          scope: record.scope,
+          scope: classifyScope(record.path, cwd, homeDir, paseoHome),
           content: record.content,
         },
         allowedRoots,
@@ -605,6 +803,7 @@ function parseCodexSkillBody(body: string): Array<{
 
 async function parseCodexContext(
   filePath: string,
+  cwd: string,
   homeDir: string,
   paseoHome: string,
   allowedRoots: string[],
@@ -637,6 +836,7 @@ async function parseCodexContext(
     skills.push(
       await buildSkill(
         { name: record.name, description: null, location: record.location },
+        cwd,
         homeDir,
         paseoHome,
         allowedRoots,
@@ -654,6 +854,7 @@ async function parseCodexContext(
   const mcpServers: LoadedMcpServer[] = Array.from(groups.values()).map((group) => ({
     name: group.serverKey,
     status: "loaded",
+    scope: "unknown",
     source: null,
     instructions: null,
     tools: group.tools,
@@ -668,7 +869,7 @@ async function parseCodexContext(
         {
           name: asString(agentsMd?.path) ? path.basename(asString(agentsMd?.path) as string) : "AGENTS.md",
           path: asString(agentsMd?.path),
-          scope: "Global",
+          scope: "global",
           content: agentsText,
         },
         allowedRoots,
@@ -683,7 +884,7 @@ async function parseCodexContext(
         {
           name: "managed_developer_instructions",
           path: asString(managed?.path),
-          scope: "Managed",
+          scope: "managed",
           content: managedText,
         },
         allowedRoots,
@@ -828,7 +1029,7 @@ async function parseClaudeContext(
   const instructions = new Map<string, { displayName: string; text: string }>();
   const instructionFiles = new Map<
     string,
-    { path: string; scope: string | null; content: string }
+    { path: string; scope: LoadedScope; content: string }
   >();
   const mcpToolNames = new Set<string>();
   let pendingServers: string[] = [];
@@ -861,9 +1062,14 @@ async function parseClaudeContext(
         const filePath = file ? asString(file.path) : null;
         const content = file ? asString(file.content) : null;
         if (!file || !filePath || content === null) continue;
+        const rawScope = asString(file.type);
+        let scope: LoadedScope = classifyScope(filePath, cwd, homeDir, paseoHome);
+        if (rawScope === "Project") scope = "project";
+        else if (rawScope === "User") scope = "global";
+        else if (rawScope === "AutoMem") scope = "memory";
         instructionFiles.set(filePath, {
           path: filePath,
-          scope: asString(file.type),
+          scope,
           content,
         });
         sawAny = true;
@@ -960,6 +1166,7 @@ async function parseClaudeContext(
         skills.push({
           name: record.name,
           description: record.description,
+          scope: "unknown",
           location: null,
           content: null,
           contentStatus: "not_found",
@@ -970,6 +1177,7 @@ async function parseClaudeContext(
       skills.push(
         await buildSkill(
           { name: record.name, description: record.description, location },
+          cwd,
           homeDir,
           paseoHome,
           allowedRoots,
@@ -987,6 +1195,7 @@ async function parseClaudeContext(
     servers.set(key, {
       name: entry.displayName,
       status: "loaded",
+      scope: "unknown",
       source: null,
       instructions: entry.text || null,
       tools: [],
@@ -1012,6 +1221,7 @@ async function parseClaudeContext(
       servers.set(key, {
         name: group.serverKey,
         status: "loaded",
+        scope: "unknown",
         source: null,
         instructions: null,
         tools: group.tools,
@@ -1041,6 +1251,7 @@ async function parseClaudeContext(
         servers.set(key, {
           name,
           status,
+          scope: "unknown",
           source: null,
           instructions: null,
           tools: [],
@@ -1254,6 +1465,7 @@ function parseAntigravityExecutorBlob(blob: Uint8Array): AntigravitySnapshot {
 
 async function parseAntigravityContext(
   dbPath: string,
+  cwd: string,
   homeDir: string,
   paseoHome: string,
   allowedRoots: string[],
@@ -1305,6 +1517,7 @@ async function parseAntigravityContext(
     skills.push(
       await buildSkill(
         { name: record.name, description: null, location: record.location },
+        cwd,
         homeDir,
         paseoHome,
         allowedRoots,
@@ -1321,6 +1534,7 @@ async function parseAntigravityContext(
     servers.set(key, {
       name: server.name,
       status: "loaded",
+      scope: classifyScope(server.source, cwd, homeDir, paseoHome),
       source: server.source,
       instructions: null,
       tools: [],
@@ -1334,6 +1548,7 @@ async function parseAntigravityContext(
       servers.set(key, {
         name: group.serverKey,
         status: "loaded",
+        scope: "unknown",
         source: null,
         instructions: null,
         tools: group.tools,
@@ -1348,7 +1563,7 @@ async function parseAntigravityContext(
         {
           name: path.basename(instructionPath),
           path: instructionPath,
-          scope: "Project",
+          scope: classifyScope(instructionPath, cwd, homeDir, paseoHome),
           content: null,
         },
         allowedRoots,
@@ -1394,7 +1609,13 @@ export async function readSessionContext(
     if (isSafeSingleSegmentId(input.cliId)) {
       const dbPath = await resolveAntigravityDbPath(input.cliId, homeDir);
       if (dbPath) {
-        const parsed = await parseAntigravityContext(dbPath, homeDir, paseoHome, allowedRoots);
+        const parsed = await parseAntigravityContext(
+          dbPath,
+          input.cwd,
+          homeDir,
+          paseoHome,
+          allowedRoots,
+        );
         if (parsed) {
           parsed.transcriptPath = dbPath;
           snapshot = parsed;
@@ -1430,6 +1651,7 @@ export async function readSessionContext(
     } else if (p.includes("codex")) {
       const parsed = await parseCodexContext(
         transcriptPath,
+        input.cwd,
         homeDir,
         paseoHome,
         allowedRoots,
@@ -1438,6 +1660,7 @@ export async function readSessionContext(
     } else if (p.includes("pi") || p.includes("omp")) {
       const parsed = await parsePiContext(
         transcriptPath,
+        input.cwd,
         homeDir,
         paseoHome,
         allowedRoots,
@@ -1448,6 +1671,7 @@ export async function readSessionContext(
     }
   }
 
+  await applyMcpConfigScopes(snapshot, provider, input.cwd, homeDir, paseoHome);
   cacheSet(cacheKey, snapshot);
   return snapshot;
 }
