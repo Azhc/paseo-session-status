@@ -95,6 +95,104 @@ export const readSessionTelemetryRpc = defineRpc({
   output: SessionTelemetrySchema,
 });
 
+export const SessionContextSourceSchema = z.enum([
+  "antigravity-db",
+  "claude-jsonl",
+  "codex-jsonl",
+  "pi-jsonl",
+  "none",
+]);
+
+export type SessionContextSource = z.infer<typeof SessionContextSourceSchema>;
+
+export const LoadedMcpToolSchema = z.object({
+  name: z.string(),
+  description: z.string().nullable(),
+});
+
+export type LoadedMcpTool = z.infer<typeof LoadedMcpToolSchema>;
+
+export const LoadedMcpServerSchema = z.object({
+  name: z.string(),
+  status: z.enum(["loaded", "pending", "needs_auth", "failed"]),
+  source: z.string().nullable(),
+  instructions: z.string().nullable(),
+  tools: z.array(LoadedMcpToolSchema),
+});
+
+export type LoadedMcpServer = z.infer<typeof LoadedMcpServerSchema>;
+
+export const LoadedSkillContentStatusSchema = z.enum([
+  "loaded",
+  "missing_path",
+  "not_found",
+  "too_large",
+  "read_error",
+  "unavailable",
+]);
+
+export const LoadedSkillSchema = z.object({
+  name: z.string(),
+  description: z.string().nullable(),
+  location: z.string().nullable(),
+  content: z.string().nullable(),
+  contentStatus: LoadedSkillContentStatusSchema,
+  truncated: z.boolean(),
+});
+
+export type LoadedSkill = z.infer<typeof LoadedSkillSchema>;
+
+export const LoadedInstructionSchema = z.object({
+  name: z.string(),
+  path: z.string().nullable(),
+  scope: z.string().nullable(),
+  content: z.string().nullable(),
+  truncated: z.boolean(),
+});
+
+export type LoadedInstruction = z.infer<typeof LoadedInstructionSchema>;
+
+export const SessionContextSnapshotSchema = z.object({
+  source: SessionContextSourceSchema,
+  provider: z.string(),
+  snapshotAtMs: z.number(),
+  transcriptPath: z.string().nullable(),
+  mcpServers: z.array(LoadedMcpServerSchema),
+  skills: z.array(LoadedSkillSchema),
+  instructions: z.array(LoadedInstructionSchema),
+  note: z.string().nullable(),
+});
+
+export type SessionContextSnapshot = z.infer<typeof SessionContextSnapshotSchema>;
+
+export function emptySessionContext(
+  provider: string,
+  note: string | null = null,
+): SessionContextSnapshot {
+  return {
+    source: "none",
+    provider,
+    snapshotAtMs: Date.now(),
+    transcriptPath: null,
+    mcpServers: [],
+    skills: [],
+    instructions: [],
+    note,
+  };
+}
+
+export const readSessionContextRpc = defineRpc({
+  name: "status.context",
+  input: z.object({
+    agentId: z.string(),
+    provider: z.string(),
+    cwd: z.string(),
+    cliId: z.string().nullable(),
+    rawSessionId: z.string().nullable(),
+  }),
+  output: SessionContextSnapshotSchema,
+});
+
 export interface AgentLike {
   id: string;
   provider?: string | null;

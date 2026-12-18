@@ -11,10 +11,12 @@ import {
   emptyTelemetry,
   inferContextWindowMaxTokens,
   parseAgentSession,
+  readSessionContextRpc,
   readSessionTelemetryRpc,
   resolveSessionStatusRpc,
   type AgentLike,
   type ResolvedHostPaths,
+  type SessionContextSnapshot,
   type SessionStatusData,
   type SessionTelemetry,
   type WorkspaceLike,
@@ -262,6 +264,10 @@ export function useSessionStatus(options: {
   const readTelemetryRef = useRef(readTelemetry);
   readTelemetryRef.current = readTelemetry;
 
+  const readContext = useRpc(readSessionContextRpc);
+  const readContextRef = useRef(readContext);
+  readContextRef.current = readContext;
+
   const agentSnap = useAgent(agentId);
   const effectiveWorkspaceId = agentSnap?.workspaceId ?? workspaceId;
   const wsSnap = useWorkspace(effectiveWorkspaceId ?? "__none__");
@@ -275,6 +281,7 @@ export function useSessionStatus(options: {
   const [serverTelemetry, setServerTelemetry] = useState<SessionTelemetry | null>(
     initialTelemetryRef.current,
   );
+  const [sessionContext, setSessionContext] = useState<SessionContextSnapshot | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [telemetryTick, setTelemetryTick] = useState(0);
 
@@ -457,6 +464,36 @@ export function useSessionStatus(options: {
     telemetryTick,
   ]);
 
+  // Read loaded MCP / skill snapshot for the current session from the host daemon
+  useEffect(() => {
+    if (!agentId) return;
+    let active = true;
+    readContextRef
+      .current({
+        agentId,
+        provider: parsedIds.provider,
+        cwd: resolvedCwd,
+        cliId: parsedIds.cliId,
+        rawSessionId: parsedIds.rawSessionId,
+      })
+      .then((res) => {
+        if (active) setSessionContext(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [
+    agentId,
+    parsedIds.provider,
+    parsedIds.cliId,
+    parsedIds.rawSessionId,
+    resolvedCwd,
+    agentStatus,
+    refreshTick,
+    telemetryTick,
+  ]);
+
   // Gently poll telemetry every 4s only while the agent is actively running
   useEffect(() => {
     if (agentStatus !== "running") return;
@@ -500,5 +537,5 @@ export function useSessionStatus(options: {
     setRefreshTick((n) => n + 1);
   }, []);
 
-  return { data, telemetry, refresh };
+  return { data, telemetry, context: sessionContext, refresh };
 }

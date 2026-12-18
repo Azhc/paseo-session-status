@@ -390,7 +390,7 @@ function decodeAntigravityLatestBreakdown(
   };
 }
 
-async function resolveAntigravityDbPath(
+export async function resolveAntigravityDbPath(
   cliId: string,
   homeDir: string,
 ): Promise<string | null> {
@@ -1433,24 +1433,7 @@ export async function readSessionTelemetry(
       const jsonlResult = await parseAntigravityJsonl(transcriptPath, fallbackModel);
       if (jsonlResult) return jsonlResult;
     }
-    // 4. Pi / OMP
-  if (provider.includes("pi") || provider.includes("omp")) {
-    const { transcriptPath } = await resolveProviderTranscript(
-      input.provider,
-      input.cwd,
-      input.cliId,
-      input.rawSessionId,
-      homeDir,
-      paseoHome,
-    );
-    if (transcriptPath) {
-      const res = await parsePiJsonl(transcriptPath, fallbackModel);
-      if (res) return res;
-    }
     return emptyTelemetry();
-  }
-
-  return emptyTelemetry();
   }
 
   // 2. Claude Code
@@ -1467,24 +1450,7 @@ export async function readSessionTelemetry(
       const res = await parseClaudeJsonl(transcriptPath, fallbackModel);
       if (res) return res;
     }
-    // 4. Pi / OMP
-  if (provider.includes("pi") || provider.includes("omp")) {
-    const { transcriptPath } = await resolveProviderTranscript(
-      input.provider,
-      input.cwd,
-      input.cliId,
-      input.rawSessionId,
-      homeDir,
-      paseoHome,
-    );
-    if (transcriptPath) {
-      const res = await parsePiJsonl(transcriptPath, fallbackModel);
-      if (res) return res;
-    }
     return emptyTelemetry();
-  }
-
-  return emptyTelemetry();
   }
 
   // 3. Codex
@@ -1501,24 +1467,7 @@ export async function readSessionTelemetry(
       const res = await parseCodexJsonl(transcriptPath, fallbackModel);
       if (res) return res;
     }
-    // 4. Pi / OMP
-  if (provider.includes("pi") || provider.includes("omp")) {
-    const { transcriptPath } = await resolveProviderTranscript(
-      input.provider,
-      input.cwd,
-      input.cliId,
-      input.rawSessionId,
-      homeDir,
-      paseoHome,
-    );
-    if (transcriptPath) {
-      const res = await parsePiJsonl(transcriptPath, fallbackModel);
-      if (res) return res;
-    }
     return emptyTelemetry();
-  }
-
-  return emptyTelemetry();
   }
 
   // 4. Pi / OMP

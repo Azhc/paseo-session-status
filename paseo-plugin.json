@@ -2,11 +2,11 @@
   "id": "session-status",
   "name": "Session Status",
   "author": "Azhc",
-  "description": "Live context breakdown, token totals, speed, and response latency (TTFT / turn time) fused with one-click copy for host, CWD, IDs, resume command, and transcript paths.",
+  "description": "Live context breakdown, token totals, speed, and response latency (TTFT / turn time) fused with one-click copy for host, CWD, IDs, resume command, transcript paths, and a session-loaded MCP / skills / instruction files viewer.",
   "translations": {
     "zh-CN": {
       "name": "会话状态与遥测 (/status)",
-      "description": "融合实时上下文分类占用、累计 Token、生成速率与首字/单步响应时间，以及主机、目录、双 ID、恢复命令与对话路径一键复制。",
+      "description": "融合实时上下文分类占用、累计 Token、生成速率与首字/单步响应时间，一键复制主机、目录、双 ID、恢复命令与对话路径，并查看当前会话加载的 MCP、Skills 与 AGENTS.md 等指令文件。",
       "media": [
         "assets/screenshot-zh-CN.png",
         "assets/screenshot-status-zh-CN.png"

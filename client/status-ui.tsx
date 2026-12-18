@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Platform, Pressable, Text, View, useWindowDimensions, type ViewStyle } from "react-native";
 import {
   useTranslation,
@@ -14,16 +14,20 @@ import {
   formatMaskedResume,
   formatMaskedValue,
   formatStatusText,
+  type SessionContextSnapshot,
   type SessionStatusData,
   type SessionTelemetry,
 } from "../shared/status";
 import { messages } from "./i18n";
 import { SessionTelemetryView } from "./telemetry-ui";
+import { SessionContextView } from "./context-ui";
 import { useSessionStatus } from "./use-session-status";
 
 type PluginTheme = PluginHostProps["theme"];
 
 export const STATUS_PANEL_ID = "status";
+
+type StatusTab = "telemetry" | "status" | "context";
 
 const UI_FONT = Platform.select({
   web: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
@@ -299,16 +303,17 @@ function DualTabBar({
   onChange,
   theme,
 }: {
-  activeTab: "telemetry" | "status";
-  onChange: (tab: "telemetry" | "status") => void;
+  activeTab: StatusTab;
+  onChange: (tab: StatusTab) => void;
   theme: PluginTheme;
 }) {
   const { t } = useTranslation(messages);
   const fs = getTypeScale(theme);
 
-  const items: Array<{ id: "telemetry" | "status"; label: string; icon: string }> = [
+  const items: Array<{ id: StatusTab; label: string; icon: string }> = [
     { id: "telemetry", label: t("tabTelemetry"), icon: "Activity" },
     { id: "status", label: t("tabStatus"), icon: "Terminal" },
+    { id: "context", label: t("tabContext"), icon: "Layers" },
   ];
 
   return (
@@ -379,6 +384,7 @@ function DualTabBar({
 function StatusBody({
   data,
   telemetry,
+  context,
   theme,
   compact,
   masked,
@@ -390,11 +396,12 @@ function StatusBody({
 }: {
   data: SessionStatusData;
   telemetry: SessionTelemetry;
+  context: SessionContextSnapshot | null;
   theme: PluginTheme;
   compact: boolean;
   masked: boolean;
-  activeTab?: "telemetry" | "status";
-  onChangeTab?: (tab: "telemetry" | "status") => void;
+  activeTab?: StatusTab;
+  onChangeTab?: (tab: StatusTab) => void;
   onToggleMask: () => void;
   onRefresh: () => void;
   onOpenPanel?: () => void;
@@ -402,6 +409,10 @@ function StatusBody({
   const { t } = useTranslation(messages);
   const toast = useToast();
   const { height: windowHeight } = useWindowDimensions();
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
+  const handleContextNavigate = useCallback(() => {
+    scrollRef.current?.scrollTo?.({ y: 0, animated: false });
+  }, []);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -680,6 +691,15 @@ function StatusBody({
     />
   );
 
+  const contextContent = (
+    <SessionContextView
+      context={context}
+      theme={theme}
+      compact={compact}
+      onNavigate={handleContextNavigate}
+    />
+  );
+
   const effectiveTab = activeTab ?? "telemetry";
 
   return (
@@ -740,6 +760,7 @@ function StatusBody({
 
       {compact ? (
         <ScrollView
+          ref={scrollRef}
           key={effectiveTab}
           style={popoverScrollStyle}
           contentContainerStyle={{ paddingRight: 8, paddingBottom: 8, flexGrow: 0 }}
@@ -747,12 +768,17 @@ function StatusBody({
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
         >
-          {effectiveTab === "telemetry" ? telemetryContent : statusGroupsContent}
+          {effectiveTab === "telemetry"
+            ? telemetryContent
+            : effectiveTab === "context"
+              ? contextContent
+              : statusGroupsContent}
         </ScrollView>
       ) : (
         <View style={{ gap: 16 }}>
           {telemetryContent}
           {statusGroupsContent}
+          {contextContent}
         </View>
       )}
     </View>
@@ -768,15 +794,15 @@ export function SessionStatusPopover(props: PluginButtonContentProps) {
   const workspaceLayout = useWorkspaceLayout(workspaceId);
 
   const [masked, setMasked] = useState(true);
-  const [activeTab, setActiveTab] = useState<"telemetry" | "status">("telemetry");
+  const [activeTab, setActiveTab] = useState<StatusTab>("telemetry");
 
-  const { data, telemetry, refresh } = useSessionStatus({
+  const { data, telemetry, context, refresh } = useSessionStatus({
     agentId,
     workspaceId,
     host,
   });
 
-  const handleChangeTab = useCallback((tab: "telemetry" | "status") => {
+  const handleChangeTab = useCallback((tab: StatusTab) => {
     setActiveTab(tab);
   }, []);
 
@@ -812,6 +838,7 @@ export function SessionStatusPopover(props: PluginButtonContentProps) {
       <StatusBody
         data={data}
         telemetry={telemetry}
+        context={context}
         theme={theme}
         compact
         masked={masked}
@@ -847,7 +874,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId]);
 
-  const { data, telemetry, refresh } = useSessionStatus({
+  const { data, telemetry, context, refresh } = useSessionStatus({
     agentId,
     workspaceId,
     host,
@@ -943,6 +970,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
         <StatusBody
           data={data}
           telemetry={telemetry}
+          context={context}
           theme={theme}
           compact={false}
           masked={masked}
