@@ -12,6 +12,7 @@ import {
   type SessionTelemetry,
 } from "../shared/status";
 import { messages } from "./i18n";
+import type { ContextSectionId } from "./context-ui";
 
 type PluginTheme = PluginHostProps["theme"];
 
@@ -52,6 +53,23 @@ interface BreakdownRow {
   pct: number;
   color: string;
   muted?: boolean;
+}
+
+function contextSectionForCategory(categoryId: string): ContextSectionId | null {
+  switch (categoryId) {
+    case "system_tools":
+      return "extraTools";
+    case "skills_subagents":
+    case "skills":
+      return "skills";
+    case "other_overhead":
+    case "mcp_tools":
+      return "mcp";
+    case "rules":
+      return "instructions";
+    default:
+      return null;
+  }
 }
 
 function getScale(theme: PluginTheme) {
@@ -144,11 +162,13 @@ export function SessionTelemetryView({
   modelFallback,
   theme,
   compact = false,
+  onOpenContext,
 }: {
   telemetry: SessionTelemetry;
   modelFallback?: string | null;
   theme: PluginTheme;
   compact?: boolean;
+  onOpenContext?: (section?: ContextSectionId) => void;
 }) {
   const { t } = useTranslation(messages);
   const [expanded, setExpanded] = useState(false);
@@ -520,63 +540,117 @@ export function SessionTelemetryView({
         {/* Context Category Rows */}
         {activeRows.length > 0 ? (
           <View style={{ gap: 6, paddingTop: 2 }}>
-            {activeRows.map((row) => (
-              <View
-                key={row.id}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 8,
-                }}
-              >
-                <View
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: 2.5,
-                    backgroundColor: row.color,
-                    opacity: row.muted ? 0.5 : 1,
-                  }}
-                />
-                <Text
-                  style={{
-                    flex: 1,
-                    fontFamily: UI_FONT,
-                    fontSize: fs.label,
-                    color: row.muted ? theme.colors.foregroundMuted : theme.colors.foreground,
-                  }}
-                  numberOfLines={1}
+            {activeRows.map((row) => {
+              const target = onOpenContext ? contextSectionForCategory(row.id) : null;
+              const rowContent = (
+                <>
+                  <View
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 2.5,
+                      backgroundColor: row.color,
+                      opacity: row.muted ? 0.5 : 1,
+                    }}
+                  />
+                  <Text
+                    style={{
+                      flex: 1,
+                      fontFamily: UI_FONT,
+                      fontSize: fs.label,
+                      color: row.muted ? theme.colors.foregroundMuted : theme.colors.foreground,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {row.label}
+                  </Text>
+                  <Text
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: fs.mono,
+                      fontWeight: row.muted ? "400" : "600",
+                      color: row.muted ? theme.colors.foregroundMuted : theme.colors.foreground,
+                      fontVariant: ["tabular-nums"],
+                      minWidth: 52,
+                      textAlign: "right",
+                    }}
+                  >
+                    {formatTokens(row.tokens)}
+                  </Text>
+                  <Text
+                    style={{
+                      fontFamily: MONO_FONT,
+                      fontSize: fs.sub,
+                      color: theme.colors.foregroundMuted,
+                      fontVariant: ["tabular-nums"],
+                      minWidth: 42,
+                      textAlign: "right",
+                    }}
+                  >
+                    {formatPercent(row.pct, 1)}
+                  </Text>
+                </>
+              );
+
+              if (!target || !onOpenContext) {
+                return (
+                  <View
+                    key={row.id}
+                    style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
+                  >
+                    {rowContent}
+                  </View>
+                );
+              }
+
+              return (
+                <Pressable
+                  key={row.id}
+                  accessibilityRole="button"
+                  accessibilityHint={t("ctxClickHint")}
+                  onPress={() => onOpenContext(target)}
+                  style={({ pressed }) => ({
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 4,
+                    borderRadius: 6,
+                    opacity: pressed ? 0.6 : 1,
+                  })}
                 >
-                  {row.label}
-                </Text>
-                <Text
-                  style={{
-                    fontFamily: MONO_FONT,
-                    fontSize: fs.mono,
-                    fontWeight: row.muted ? "400" : "600",
-                    color: row.muted ? theme.colors.foregroundMuted : theme.colors.foreground,
-                    fontVariant: ["tabular-nums"],
-                    minWidth: 52,
-                    textAlign: "right",
-                  }}
-                >
-                  {formatTokens(row.tokens)}
-                </Text>
-                <Text
-                  style={{
-                    fontFamily: MONO_FONT,
-                    fontSize: fs.sub,
-                    color: theme.colors.foregroundMuted,
-                    fontVariant: ["tabular-nums"],
-                    minWidth: 42,
-                    textAlign: "right",
-                  }}
-                >
-                  {formatPercent(row.pct, 1)}
-                </Text>
-              </View>
-            ))}
+                  {rowContent}
+                  <Icon name="ChevronRight" size={12} color="#3b82f6" />
+                </Pressable>
+              );
+            })}
           </View>
+        ) : null}
+
+        {onOpenContext ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint={t("ctxClickHint")}
+            onPress={() => onOpenContext()}
+            style={({ pressed }) => ({
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 5,
+              alignSelf: "flex-start",
+              paddingVertical: 2,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <Icon name="Layers" size={12} color="#3b82f6" />
+            <Text
+              style={{
+                fontFamily: UI_FONT,
+                fontSize: fs.sub,
+                fontWeight: "500",
+                color: "#3b82f6",
+              }}
+            >
+              {t("ctxOpenLoaded")} ›
+            </Text>
+          </Pressable>
         ) : null}
 
         {canExpand ? (

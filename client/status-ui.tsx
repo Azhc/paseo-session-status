@@ -20,7 +20,7 @@ import {
 } from "../shared/status";
 import { messages } from "./i18n";
 import { SessionTelemetryView } from "./telemetry-ui";
-import { SessionContextView } from "./context-ui";
+import { SessionContextView, type ContextSectionId } from "./context-ui";
 import { useSessionStatus } from "./use-session-status";
 
 type PluginTheme = PluginHostProps["theme"];
@@ -171,23 +171,24 @@ function ActionChip({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label ?? icon}
       onPress={onPress}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: label ? 4 : 0,
-        paddingVertical: 5,
-        paddingHorizontal: label ? 8 : 7,
-        borderRadius: 7,
-        backgroundColor: primary
-          ? theme.colors.accent
-          : pressed
-            ? theme.colors.surface2
-            : theme.colors.surface1,
-        borderWidth: primary ? 0 : 1,
-        borderColor: theme.colors.border,
-        opacity: pressed ? 0.85 : 1,
-      })}
+      style={({ pressed }) => {
+        let backgroundColor = theme.colors.surface1;
+        if (primary) backgroundColor = theme.colors.accent;
+        else if (pressed) backgroundColor = theme.colors.surface2;
+        return {
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: label ? 4 : 0,
+          paddingVertical: 5,
+          paddingHorizontal: label ? 8 : 7,
+          borderRadius: 7,
+          backgroundColor,
+          borderWidth: primary ? 0 : 1,
+          borderColor: theme.colors.border,
+          opacity: pressed ? 0.85 : 1,
+        };
+      }}
     >
       <Icon
         name={icon}
@@ -336,23 +337,24 @@ function DualTabBar({
             accessibilityRole="tab"
             accessibilityState={{ selected }}
             onPress={() => onChange(item.id)}
-            style={({ pressed }) => ({
-              flex: 1,
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 6,
-              paddingVertical: 6,
-              paddingHorizontal: 10,
-              borderRadius: 6,
-              backgroundColor: selected
-                ? theme.colors.surface2
-                : pressed
-                  ? `${theme.colors.surface2}80`
-                  : "transparent",
-              borderWidth: selected ? 1 : 0,
-              borderColor: selected ? theme.colors.border : "transparent",
-            })}
+            style={({ pressed }) => {
+              let backgroundColor = "transparent";
+              if (selected) backgroundColor = theme.colors.surface2;
+              else if (pressed) backgroundColor = `${theme.colors.surface2}80`;
+              return {
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                paddingVertical: 6,
+                paddingHorizontal: 10,
+                borderRadius: 6,
+                backgroundColor,
+                borderWidth: selected ? 1 : 0,
+                borderColor: selected ? theme.colors.border : "transparent",
+              };
+            }}
           >
             <Icon
               name={item.icon}
@@ -393,6 +395,7 @@ function StatusBody({
   onToggleMask,
   onRefresh,
   onOpenPanel,
+  panelScrollRef,
 }: {
   data: SessionStatusData;
   telemetry: SessionTelemetry;
@@ -405,6 +408,7 @@ function StatusBody({
   onToggleMask: () => void;
   onRefresh: () => void;
   onOpenPanel?: () => void;
+  panelScrollRef?: { current: ComponentRef<typeof ScrollView> | null };
 }) {
   const { t } = useTranslation(messages);
   const toast = useToast();
@@ -413,8 +417,58 @@ function StatusBody({
   const handleContextNavigate = useCallback(() => {
     scrollRef.current?.scrollTo?.({ y: 0, animated: false });
   }, []);
+  const effectiveTab = activeTab ?? "telemetry";
+  const [contextFocus, setContextFocus] = useState<{
+    section: ContextSectionId | null;
+    nonce: number;
+  } | null>(null);
+  const contextSectionYsRef = useRef<Partial<Record<ContextSectionId, number>>>({});
+  const contextTopYRef = useRef(0);
+  const bodyTopYRef = useRef(0);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleOpenContextSection = useCallback(
+    (section?: ContextSectionId) => {
+      contextSectionYsRef.current = {};
+      setContextFocus({ section: section ?? null, nonce: Date.now() });
+      if (compact && onChangeTab) onChangeTab("context");
+    },
+    [compact, onChangeTab],
+  );
+
+  const handleSectionLayout = useCallback((section: ContextSectionId, y: number) => {
+    contextSectionYsRef.current[section] = y;
+  }, []);
+
+  const handleClearContextFocus = useCallback(() => {
+    setContextFocus(null);
+  }, []);
+
+  useEffect(() => {
+    if (!contextFocus) return;
+    if (compact && effectiveTab !== "context") return;
+    const section = contextFocus.section;
+    const scrollToTarget = (): boolean => {
+      if (section && contextSectionYsRef.current[section] === undefined) return false;
+      if (compact) {
+        const y = section ? (contextSectionYsRef.current[section] ?? 0) : 0;
+        scrollRef.current?.scrollTo?.({ y, animated: true });
+        return true;
+      }
+      const y =
+        bodyTopYRef.current +
+        contextTopYRef.current +
+        (section ? (contextSectionYsRef.current[section] ?? 0) : 0);
+      panelScrollRef?.current?.scrollTo?.({ y, animated: true });
+      return true;
+    };
+    if (scrollToTarget()) return;
+    const timers = [setTimeout(scrollToTarget, 80), setTimeout(scrollToTarget, 260)];
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [contextFocus, compact, effectiveTab, panelScrollRef]);
 
   // Keep total popover height well inside Paseo's outer popover frame so the inner
   // ScrollView always owns overflow instead of getting clipped by the host container.
@@ -688,22 +742,43 @@ function StatusBody({
       modelFallback={data.model}
       theme={theme}
       compact={compact}
+      onOpenContext={handleOpenContextSection}
     />
   );
 
   const contextContent = (
-    <SessionContextView
-      context={context}
-      theme={theme}
-      compact={compact}
-      onNavigate={handleContextNavigate}
-    />
+    <View
+      onLayout={(e) => {
+        contextTopYRef.current = e.nativeEvent.layout.y;
+      }}
+    >
+      <SessionContextView
+        context={context}
+        theme={theme}
+        compact={compact}
+        onNavigate={handleContextNavigate}
+        focusSection={contextFocus?.section ?? null}
+        onSectionLayout={handleSectionLayout}
+        onClearFocus={handleClearContextFocus}
+      />
+    </View>
   );
 
-  const effectiveTab = activeTab ?? "telemetry";
+  const maskLabel = masked ? t("showFull") : t("showMasked");
+  const maskChipLabel = compact ? undefined : maskLabel;
+  const popoverTabContent = () => {
+    if (effectiveTab === "telemetry") return telemetryContent;
+    if (effectiveTab === "context") return contextContent;
+    return statusGroupsContent;
+  };
 
   return (
-    <View style={{ gap: compact ? 10 : 14, width: "100%" }}>
+    <View
+      onLayout={(e) => {
+        bodyTopYRef.current = e.nativeEvent.layout.y;
+      }}
+      style={{ gap: compact ? 10 : 14, width: "100%" }}
+    >
       {/* Action Bar (pinned above scroll area in Popover) */}
       <View
         style={{
@@ -738,8 +813,8 @@ function StatusBody({
           />
         ) : null}
         <ActionChip
-          label={compact ? undefined : masked ? t("showFull") : t("showMasked")}
-          accessibilityLabel={masked ? t("showFull") : t("showMasked")}
+          label={maskChipLabel}
+          accessibilityLabel={maskLabel}
           icon={masked ? "Eye" : "EyeOff"}
           theme={theme}
           onPress={onToggleMask}
@@ -768,11 +843,7 @@ function StatusBody({
           nestedScrollEnabled
           keyboardShouldPersistTaps="handled"
         >
-          {effectiveTab === "telemetry"
-            ? telemetryContent
-            : effectiveTab === "context"
-              ? contextContent
-              : statusGroupsContent}
+          {popoverTabContent()}
         </ScrollView>
       ) : (
         <View style={{ gap: 16 }}>
@@ -862,6 +933,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
   const { t } = useTranslation(messages);
   const [masked, setMasked] = useState(false);
   const fs = getTypeScale(theme);
+  const panelScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   const initialCache = useMemo(() => {
     const raw = tab.state as
@@ -900,7 +972,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
     if (!data.paseoId) return;
     const normalized = {
       snapshot: data,
-      telemetry: telemetry.source !== "none" ? { ...telemetry, updatedAtMs: 0 } : null,
+      telemetry: telemetry.source === "none" ? null : { ...telemetry, updatedAtMs: 0 },
     };
     const serialized = JSON.stringify(normalized);
     if (serialized === lastSavedJsonRef.current) return;
@@ -924,6 +996,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
       }}
     >
       <ScrollView
+        ref={panelScrollRef}
         style={{ flex: 1 }}
         contentContainerStyle={{
           padding: layout.compact ? 14 : 16,
@@ -976,6 +1049,7 @@ export function SessionStatusPanel(props: PluginAgentPanelProps) {
           masked={masked}
           onToggleMask={() => setMasked((v) => !v)}
           onRefresh={refresh}
+          panelScrollRef={panelScrollRef}
         />
       </ScrollView>
     </View>

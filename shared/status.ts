@@ -165,6 +165,13 @@ export const LoadedInstructionSchema = z.object({
 
 export type LoadedInstruction = z.infer<typeof LoadedInstructionSchema>;
 
+export const LoadedExtraToolSchema = z.object({
+  name: z.string(),
+  description: z.string().nullable(),
+});
+
+export type LoadedExtraTool = z.infer<typeof LoadedExtraToolSchema>;
+
 export const SessionContextSnapshotSchema = z.object({
   source: SessionContextSourceSchema,
   provider: z.string(),
@@ -173,6 +180,8 @@ export const SessionContextSnapshotSchema = z.object({
   mcpServers: z.array(LoadedMcpServerSchema),
   skills: z.array(LoadedSkillSchema),
   instructions: z.array(LoadedInstructionSchema),
+  memories: z.array(LoadedInstructionSchema),
+  extraTools: z.array(LoadedExtraToolSchema),
   note: z.string().nullable(),
 });
 
@@ -190,6 +199,8 @@ export function emptySessionContext(
     mcpServers: [],
     skills: [],
     instructions: [],
+    memories: [],
+    extraTools: [],
     note,
   };
 }

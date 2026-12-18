@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { useTranslation, type PluginHostProps } from "@getpaseo/plugin/client";
 import type {
+  LoadedExtraTool,
   LoadedInstruction,
   LoadedMcpServer,
   LoadedScope,
@@ -11,6 +12,13 @@ import type {
 import { messages } from "./i18n";
 
 type PluginTheme = PluginHostProps["theme"];
+
+export type ContextSectionId =
+  | "instructions"
+  | "memory"
+  | "mcp"
+  | "skills"
+  | "extraTools";
 
 const UI_FONT = Platform.select({
   web: '-apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
@@ -38,11 +46,13 @@ function Section({
   title,
   count,
   theme,
+  highlighted = false,
   children,
 }: {
   title: string;
   count: number;
   theme: PluginTheme;
+  highlighted?: boolean;
   children: React.ReactNode;
 }) {
   const fs = getTypeScale(theme);
@@ -54,7 +64,7 @@ function Section({
             fontFamily: UI_FONT,
             fontSize: fs.section,
             fontWeight: "600",
-            color: theme.colors.foreground,
+            color: highlighted ? "#3b82f6" : theme.colors.foreground,
           }}
         >
           {title}
@@ -73,8 +83,8 @@ function Section({
         style={{
           backgroundColor: theme.colors.surface1,
           borderRadius: 9,
-          borderWidth: 1,
-          borderColor: theme.colors.border,
+          borderWidth: highlighted ? 2 : 1,
+          borderColor: highlighted ? "#3b82f6" : theme.colors.border,
           overflow: "hidden",
         }}
       >
@@ -109,20 +119,16 @@ function StatusBadge({
 }) {
   const { t } = useTranslation(messages);
   const fs = getTypeScale(theme);
-  const label =
-    status === "pending"
-      ? t("ctxPending")
-      : status === "needs_auth"
-        ? t("ctxNeedsAuth")
-        : status === "failed"
-          ? t("ctxFailed")
-          : t("ctxLoaded");
-  const tone =
-    status === "loaded"
-      ? theme.colors.foregroundMuted
-      : status === "failed"
-        ? "#e5534b"
-        : "#d29922";
+  const labelMap: Record<string, string> = {
+    pending: t("ctxPending"),
+    needs_auth: t("ctxNeedsAuth"),
+    failed: t("ctxFailed"),
+    loaded: t("ctxLoaded"),
+  };
+  const label = labelMap[status] ?? t("ctxLoaded");
+  let tone = "#d29922";
+  if (status === "loaded") tone = theme.colors.foregroundMuted;
+  else if (status === "failed") tone = "#e5534b";
   return (
     <Text
       style={{
@@ -725,10 +731,12 @@ function InstructionDetail({
   instruction,
   theme,
   onBack,
+  label,
 }: {
   instruction: LoadedInstruction;
   theme: PluginTheme;
   onBack: () => void;
+  label?: string;
 }) {
   const { t } = useTranslation(messages);
   const fs = getTypeScale(theme);
@@ -744,7 +752,7 @@ function InstructionDetail({
               color: theme.colors.foregroundMuted,
             }}
           >
-            {t("ctxInstructionDetail")}
+            {label ?? t("ctxInstructionDetail")}
           </Text>
           <ScopeBadge scope={instruction.scope} theme={theme} />
         </View>
@@ -825,20 +833,141 @@ function InstructionDetail({
   );
 }
 
+function ToolRow({
+  tool,
+  theme,
+  onOpen,
+}: {
+  tool: LoadedExtraTool;
+  theme: PluginTheme;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation(messages);
+  const fs = getTypeScale(theme);
+  return (
+    <RowShell onPress={onOpen} isLast={false} theme={theme}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Text
+          style={{
+            flex: 1,
+            fontFamily: MONO_FONT,
+            fontSize: fs.value,
+            fontWeight: "600",
+            color: theme.colors.foreground,
+          }}
+          numberOfLines={1}
+        >
+          {tool.name}
+        </Text>
+        <Text
+          style={{
+            fontFamily: UI_FONT,
+            fontSize: fs.chip,
+            color: theme.colors.foregroundMuted,
+          }}
+        >
+          {t("ctxViewDetail")} ›
+        </Text>
+      </View>
+      {tool.description ? (
+        <Text
+          numberOfLines={2}
+          style={{
+            fontFamily: UI_FONT,
+            fontSize: fs.chip,
+            color: theme.colors.foregroundMuted,
+          }}
+        >
+          {tool.description}
+        </Text>
+      ) : null}
+    </RowShell>
+  );
+}
+
+function ToolDetail({
+  tool,
+  theme,
+  onBack,
+}: {
+  tool: LoadedExtraTool;
+  theme: PluginTheme;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation(messages);
+  const fs = getTypeScale(theme);
+  return (
+    <View style={{ gap: 12 }}>
+      <DetailBack label={t("ctxBack")} onBack={onBack} theme={theme} />
+      <View style={{ gap: 4 }}>
+        <Text
+          style={{
+            fontFamily: UI_FONT,
+            fontSize: fs.chip,
+            color: theme.colors.foregroundMuted,
+          }}
+        >
+          {t("ctxToolDetail")}
+        </Text>
+        <Text
+          selectable
+          style={{
+            fontFamily: MONO_FONT,
+            fontSize: fs.value,
+            fontWeight: "600",
+            color: theme.colors.foreground,
+          }}
+        >
+          {tool.name}
+        </Text>
+      </View>
+      <View
+        style={{
+          padding: 9,
+          borderRadius: 8,
+          borderWidth: 1,
+          borderColor: theme.colors.border,
+          backgroundColor: theme.colors.surface1,
+        }}
+      >
+        <Text
+          selectable
+          style={{
+            fontFamily: UI_FONT,
+            fontSize: fs.chip,
+            lineHeight: fs.chip + 4,
+            color: tool.description
+              ? theme.colors.foreground
+              : theme.colors.foregroundMuted,
+          }}
+        >
+          {tool.description ?? t("ctxNoDescription")}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function SessionContextView({
   context,
   theme,
   compact,
   onNavigate,
+  focusSection = null,
+  onSectionLayout,
+  onClearFocus,
 }: {
   context: SessionContextSnapshot | null;
   theme: PluginTheme;
   compact: boolean;
   onNavigate?: () => void;
+  focusSection?: ContextSectionId | null;
+  onSectionLayout?: (section: ContextSectionId, y: number) => void;
+  onClearFocus?: () => void;
 }) {
   const { t } = useTranslation(messages);
   const [selected, setSelected] = useState<{
-    kind: "mcp" | "skill" | "instruction";
+    kind: "mcp" | "skill" | "instruction" | "memory" | "tool";
     index: number;
   } | null>(null);
   const fs = getTypeScale(theme);
@@ -886,6 +1015,12 @@ export function SessionContextView({
     selected?.kind === "skill" ? (context.skills[selected.index] ?? null) : null;
   const selectedInstruction =
     selected?.kind === "instruction" ? (context.instructions[selected.index] ?? null) : null;
+  const memories = context.memories ?? [];
+  const extraTools = context.extraTools ?? [];
+  const selectedMemory =
+    selected?.kind === "memory" ? (memories[selected.index] ?? null) : null;
+  const selectedTool =
+    selected?.kind === "tool" ? (extraTools[selected.index] ?? null) : null;
 
   if (selectedServer) {
     return (
@@ -926,8 +1061,38 @@ export function SessionContextView({
     );
   }
 
+  if (selectedMemory) {
+    return (
+      <InstructionDetail
+        instruction={selectedMemory}
+        label={t("ctxMemoryDetail")}
+        theme={theme}
+        onBack={() => {
+          onNavigate?.();
+          setSelected(null);
+        }}
+      />
+    );
+  }
+
+  if (selectedTool) {
+    return (
+      <ToolDetail
+        tool={selectedTool}
+        theme={theme}
+        onBack={() => {
+          onNavigate?.();
+          setSelected(null);
+        }}
+      />
+    );
+  }
+
   const snapshotTime = new Date(context.snapshotAtMs).toLocaleTimeString();
-  const openDetail = (kind: "mcp" | "skill" | "instruction", index: number) => {
+  const openDetail = (
+    kind: "mcp" | "skill" | "instruction" | "memory" | "tool",
+    index: number,
+  ) => {
     onNavigate?.();
     setSelected({ kind, index });
   };
@@ -961,54 +1126,168 @@ export function SessionContextView({
         </Text>
       </View>
 
-      <Section
-        title={t("ctxProjectInstructions")}
-        count={context.instructions.length}
-        theme={theme}
-      >
-        {context.instructions.length === 0 ? (
-          <EmptyRow text={t("ctxNoInstructions")} theme={theme} />
-        ) : (
-          context.instructions.map((instruction, idx) => (
-            <InstructionRow
-              key={`${instruction.path ?? instruction.name}:${idx}`}
-              instruction={instruction}
-              theme={theme}
-              onOpen={() => openDetail("instruction", idx)}
-            />
-          ))
-        )}
-      </Section>
+      {focusSection ? (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 9,
+            paddingVertical: 6,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: "#3b82f6",
+            backgroundColor: "#3b82f61A",
+          }}
+        >
+          <View
+            style={{
+              width: 6,
+              height: 6,
+              borderRadius: 3,
+              backgroundColor: "#3b82f6",
+            }}
+          />
+          <Text
+            style={{
+              flex: 1,
+              fontFamily: UI_FONT,
+              fontSize: fs.chip,
+              color: theme.colors.foreground,
+            }}
+          >
+            {t("ctxFocusBanner")}
+          </Text>
+          {onClearFocus ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onClearFocus}
+              style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+            >
+              <Text
+                style={{
+                  fontFamily: UI_FONT,
+                  fontSize: fs.chip,
+                  fontWeight: "500",
+                  color: "#3b82f6",
+                }}
+              >
+                {t("ctxShowAll")}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
 
-      <Section title={t("ctxMcp")} count={context.mcpServers.length} theme={theme}>
-        {context.mcpServers.length === 0 ? (
-          <EmptyRow text={t("ctxNoMcp")} theme={theme} />
-        ) : (
-          context.mcpServers.map((server, idx) => (
-            <McpServerRow
-              key={`${server.name}:${idx}`}
-              server={server}
-              theme={theme}
-              onOpen={() => openDetail("mcp", idx)}
-            />
-          ))
-        )}
-      </Section>
+      <View onLayout={(e) => onSectionLayout?.("instructions", e.nativeEvent.layout.y)}>
+        <Section
+          title={t("ctxProjectInstructions")}
+          count={context.instructions.length}
+          theme={theme}
+          highlighted={focusSection === "instructions"}
+        >
+          {context.instructions.length === 0 ? (
+            <EmptyRow text={t("ctxNoInstructions")} theme={theme} />
+          ) : (
+            context.instructions.map((instruction, idx) => (
+              <InstructionRow
+                key={`${instruction.path ?? instruction.name}:${idx}`}
+                instruction={instruction}
+                theme={theme}
+                onOpen={() => openDetail("instruction", idx)}
+              />
+            ))
+          )}
+        </Section>
+      </View>
 
-      <Section title={t("ctxSkills")} count={context.skills.length} theme={theme}>
-        {context.skills.length === 0 ? (
-          <EmptyRow text={t("ctxNoSkills")} theme={theme} />
-        ) : (
-          context.skills.map((skill, idx) => (
-            <SkillRow
-              key={`${skill.name}:${idx}`}
-              skill={skill}
-              theme={theme}
-              onOpen={() => openDetail("skill", idx)}
-            />
-          ))
-        )}
-      </Section>
+      <View onLayout={(e) => onSectionLayout?.("memory", e.nativeEvent.layout.y)}>
+        <Section
+          title={t("ctxMemories")}
+          count={memories.length}
+          theme={theme}
+          highlighted={focusSection === "memory"}
+        >
+          {memories.length === 0 ? (
+            <EmptyRow text={t("ctxNoMemories")} theme={theme} />
+          ) : (
+            memories.map((memory, idx) => (
+              <InstructionRow
+                key={`${memory.path ?? memory.name}:${idx}`}
+                instruction={memory}
+                theme={theme}
+                onOpen={() => openDetail("memory", idx)}
+              />
+            ))
+          )}
+        </Section>
+      </View>
+
+      <View onLayout={(e) => onSectionLayout?.("mcp", e.nativeEvent.layout.y)}>
+        <Section
+          title={t("ctxMcp")}
+          count={context.mcpServers.length}
+          theme={theme}
+          highlighted={focusSection === "mcp"}
+        >
+          {context.mcpServers.length === 0 ? (
+            <EmptyRow text={t("ctxNoMcp")} theme={theme} />
+          ) : (
+            context.mcpServers.map((server, idx) => (
+              <McpServerRow
+                key={`${server.name}:${idx}`}
+                server={server}
+                theme={theme}
+                onOpen={() => openDetail("mcp", idx)}
+              />
+            ))
+          )}
+        </Section>
+      </View>
+
+      <View onLayout={(e) => onSectionLayout?.("skills", e.nativeEvent.layout.y)}>
+        <Section
+          title={t("ctxSkills")}
+          count={context.skills.length}
+          theme={theme}
+          highlighted={focusSection === "skills"}
+        >
+          {context.skills.length === 0 ? (
+            <EmptyRow text={t("ctxNoSkills")} theme={theme} />
+          ) : (
+            context.skills.map((skill, idx) => (
+              <SkillRow
+                key={`${skill.name}:${idx}`}
+                skill={skill}
+                theme={theme}
+                onOpen={() => openDetail("skill", idx)}
+              />
+            ))
+          )}
+        </Section>
+      </View>
+
+      <View onLayout={(e) => onSectionLayout?.("extraTools", e.nativeEvent.layout.y)}>
+        <Section
+          title={t("ctxExtraTools")}
+          count={extraTools.length}
+          theme={theme}
+          highlighted={focusSection === "extraTools"}
+        >
+          {extraTools.length === 0 ? (
+            <EmptyRow text={t("ctxNoExtraTools")} theme={theme} />
+          ) : (
+            extraTools.map((tool, idx) => (
+              <ToolRow
+                key={`${tool.name}:${idx}`}
+                tool={tool}
+                theme={theme}
+                onOpen={() => openDetail("tool", idx)}
+              />
+            ))
+          )}
+        </Section>
+      </View>
     </View>
   );
 }

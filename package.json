@@ -1,9 +1,9 @@
 {
   "name": "paseo-session-status",
   "private": true,
-  "version": "0.2.3",
+  "version": "0.2.4",
   "license": "Apache-2.0",
-  "description": "Unified Paseo status & telemetry plugin: compact composer pills (context, speed, TTFT/turn latency, total tokens, cache hit), three-tab popover with telemetry, status paths, and loaded MCP/skills/instruction files with global/project scope badges, persistent panel, and host settings.",
+  "description": "Unified Paseo status & telemetry plugin: compact composer pills (context, speed, TTFT/turn latency, total tokens, cache hit), three-tab popover with telemetry, status paths, and loaded MCP/skills/instructions/memory/extra tools with scope badges and click-through detail views, usage-to-context linking, persistent panel, and host settings.",
   "files": [
     "LICENSE",
     "paseo-plugin.json",

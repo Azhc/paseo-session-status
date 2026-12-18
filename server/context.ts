@@ -10,6 +10,7 @@ import {
   readSessionContextRpc,
   type LoadedMcpServer,
   type LoadedMcpTool,
+  type LoadedExtraTool,
   type LoadedSkill,
   type LoadedInstruction,
   type LoadedScope,
@@ -641,6 +642,28 @@ async function buildInstruction(
   };
 }
 
+async function loadDiskMemories(
+  paths: string[],
+  allowedRoots: string[],
+): Promise<LoadedInstruction[]> {
+  const memories: LoadedInstruction[] = [];
+  for (const filePath of paths) {
+    const st = await safeLstatRegular(filePath);
+    if (!st || st.size === 0) continue;
+    const memory = await buildInstruction(
+      {
+        name: path.basename(filePath),
+        path: filePath,
+        scope: "memory",
+        content: null,
+      },
+      allowedRoots,
+    );
+    if (memory.content) memories.push(memory);
+  }
+  return memories;
+}
+
 function parsePiInstructions(projectContext: string): Array<{
   path: string | null;
   scope: LoadedScope;
@@ -758,6 +781,23 @@ async function parsePiContext(
     );
   }
 
+  const memories = await loadDiskMemories(
+    [
+      path.join(homeDir, ".pi", "agent", "pi-hermes-memory", "MEMORY.md"),
+      path.join(homeDir, ".pi", "agent", "pi-hermes-memory", "USER.md"),
+      path.join(homeDir, ".pi", "agent", "pi-hermes-memory", "failures.md"),
+    ],
+    allowedRoots,
+  );
+
+  const extraTools: LoadedExtraTool[] = Array.from(toolDefs.entries())
+    .filter(([name]) => name !== "mcp" && !name.startsWith("mcp__"))
+    .map(([name, description]) => ({
+      name,
+      description: clip(description, MAX_TOOL_DESCRIPTION),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   return {
     source: "pi-jsonl",
     provider: "pi",
@@ -766,6 +806,8 @@ async function parsePiContext(
     mcpServers: sortServers(mcpServers),
     skills,
     instructions,
+    memories,
+    extraTools,
     note: null,
   };
 }
@@ -892,6 +934,15 @@ async function parseCodexContext(
     );
   }
 
+  const extraTools: LoadedExtraTool[] = Object.entries(toolsMap)
+    .filter(([name]) => !name.startsWith("mcp__"))
+    .map(([name, value]) => ({
+      name,
+      description:
+        typeof value === "string" ? clip(value, MAX_TOOL_DESCRIPTION) : null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
   return {
     source: "codex-jsonl",
     provider: "codex",
@@ -900,6 +951,8 @@ async function parseCodexContext(
     mcpServers: sortServers(mcpServers),
     skills,
     instructions,
+    memories: [],
+    extraTools,
     note: null,
   };
 }
@@ -1031,7 +1084,12 @@ async function parseClaudeContext(
     string,
     { path: string; scope: LoadedScope; content: string }
   >();
+  const memoryFiles = new Map<
+    string,
+    { path: string; scope: LoadedScope; content: string }
+  >();
   const mcpToolNames = new Set<string>();
+  const extraToolNames = new Set<string>();
   let pendingServers: string[] = [];
   let needsAuthServers: string[] = [];
   let failedServers: string[] = [];
@@ -1067,7 +1125,8 @@ async function parseClaudeContext(
         if (rawScope === "Project") scope = "project";
         else if (rawScope === "User") scope = "global";
         else if (rawScope === "AutoMem") scope = "memory";
-        instructionFiles.set(filePath, {
+        const target = scope === "memory" ? memoryFiles : instructionFiles;
+        target.set(filePath, {
           path: filePath,
           scope,
           content,
@@ -1118,8 +1177,12 @@ async function parseClaudeContext(
         : [];
       for (const name of added) {
         if (name.startsWith("mcp__")) mcpToolNames.add(name);
+        else extraToolNames.add(name);
       }
-      for (const name of removed) mcpToolNames.delete(name);
+      for (const name of removed) {
+        if (name.startsWith("mcp__")) mcpToolNames.delete(name);
+        else extraToolNames.delete(name);
+      }
       if (Array.isArray(attachment.pendingMcpServers)) {
         pendingServers = attachment.pendingMcpServers.filter(
           (name): name is string => typeof name === "string",
@@ -1278,6 +1341,25 @@ async function parseClaudeContext(
     );
   }
 
+  const loadedMemories: LoadedInstruction[] = [];
+  for (const record of memoryFiles.values()) {
+    loadedMemories.push(
+      await buildInstruction(
+        {
+          name: path.basename(record.path),
+          path: record.path,
+          scope: record.scope,
+          content: record.content,
+        },
+        allowedRoots,
+      ),
+    );
+  }
+
+  const extraTools: LoadedExtraTool[] = Array.from(extraToolNames)
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ name, description: null }));
+
   return {
     source: "claude-jsonl",
     provider: "claude",
@@ -1286,6 +1368,8 @@ async function parseClaudeContext(
     mcpServers: sortServers(Array.from(servers.values())),
     skills,
     instructions: loadedInstructions,
+    memories: loadedMemories,
+    extraTools,
     note: null,
   };
 }
@@ -1579,6 +1663,8 @@ async function parseAntigravityContext(
     mcpServers: sortServers(Array.from(servers.values())),
     skills,
     instructions,
+    memories: [],
+    extraTools: [],
     note: null,
   };
 }
